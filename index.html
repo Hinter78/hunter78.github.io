@@ -2,59 +2,76 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Gaming Links</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Friends Call</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      min-height: 100vh;
-      font-family: Arial, Helvetica, sans-serif;
-      background: linear-gradient(160deg, #0f0c29, #302b63, #24243e);
-      color: #ffffff;
+      font-family: system-ui, sans-serif;
+      background: #14161f;
+      color: #fff;
+      height: 100vh;
+    }
+    #join {
+      height: 100%;
       display: flex;
+      flex-direction: column;
+      align-items: center;
       justify-content: center;
-      padding: 40px 16px;
+      gap: 14px;
     }
-    .container { width: 100%; max-width: 420px; text-align: center; }
-    h1 { margin-bottom: 4px; font-size: 2rem; }
-    p.tagline { margin-top: 0; margin-bottom: 28px; color: #b8b8d9; }
-    h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 2px; color: #8f8fc7; margin: 28px 0 10px; }
-    a.link {
-      display: block;
-      padding: 14px;
-      margin-bottom: 12px;
-      border-radius: 12px;
-      text-decoration: none;
-      font-weight: bold;
-      color: #ffffff;
-      background: rgba(255, 255, 255, 0.1);
-      border: 1px solid rgba(255, 255, 255, 0.2);
+    #join input, #join button {
+      font-size: 18px;
+      padding: 12px 18px;
+      border-radius: 10px;
+      border: none;
     }
-    a.link:hover { background: rgba(255, 255, 255, 0.25); }
-    a.discord { background: #5865f2; border-color: #5865f2; }
-    a.youtube { background: #ff0000; border-color: #ff0000; }
+    #join input { width: 260px; }
+    #join button {
+      background: #5b6cff;
+      color: #fff;
+      cursor: pointer;
+    }
+    #call { display: none; height: 100%; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <h1>Hunter Liston</h1>
-    <p class="tagline">Gamer. Streamer. Squad up with me.</p>
 
-    <h2>Find Me</h2>
-    <a class="link discord" href="https://discord.gg/bbBUbZtay">Join My Discord</a>
-    <a class="link youtube" href="https://youtube.com/@hunterliston2012?si=QhmPYpvLyym3jxKY">Watch on YouTube</a>
-
-    <h2>Fortnite</h2>
-    <a class="link" href="AdubFN">My Fortnite user is hunterliston</a>
-
-    <h2>Call of Duty</h2>
-    <a class="link" href="YOUR-LINK-HERE">My Call of Duty Profile</a>
-
-    <h2>Rainbow Six Siege</h2>
-    <a class="link" href="YOUR-LINK-HERE">My Rainbow Six Siege user is sosoxvx</a> 
-    <h2>Check out the merch</h2>
-<a class="link" href="https://hinter78.github.io/merch/">Merch</a>
+  <div id="join">
+    <h1>Friends Call</h1>
+    <input id="name" placeholder="Your name" autofocus>
+    <button id="go">Join call</button>
   </div>
+
+  <div id="call"></div>
+
+  <script src="https://meet.jit.si/external_api.js"></script>
+  <script>
+    // Change this to something only your friends would guess.
+    const ROOM = "hunter-friends-room-8472";
+
+    function joinCall() {
+      const name = document.getElementById("name").value.trim();
+      if (!name) return;
+
+      document.getElementById("join").style.display = "none";
+      document.getElementById("call").style.display = "block";
+
+      new JitsiMeetExternalAPI("meet.jit.si", {
+        roomName: ROOM,
+        parentNode: document.getElementById("call"),
+        width: "100%",
+        height: "100%",
+        userInfo: { displayName: name },
+        configOverwrite: { prejoinPageEnabled: false }
+      });
+    }
+
+    document.getElementById("go").onclick = joinCall;
+    document.getElementById("name").addEventListener("keydown", e => {
+      if (e.key === "Enter") joinCall();
+    });
+  </script>
 </body>
 </html>
