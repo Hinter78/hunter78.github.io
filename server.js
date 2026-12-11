@@ -63,6 +63,9 @@ const PAGE = `<!DOCTYPE html>
     .tile.camoff .avatar { display: flex; }
     .avatar div { width: 96px; height: 96px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: bold; color: #fff; }
     .tile span.label { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; padding: 2px 8px; border-radius: 6px; font-size: 14px; z-index: 2; }
+    .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
+    .tile.leaving .leavingBadge { display: block; }
+    .tile.leaving video { opacity: .55; }
     .float { position: absolute; bottom: 40px; font-size: 44px; pointer-events: none; animation: floatUp 2.4s ease-out forwards; z-index: 10; }
     @keyframes floatUp { 0% { transform: translateY(0) scale(.6); opacity: 1; } 100% { transform: translateY(-190px) scale(1.4); opacity: 0; } }
     #controls { display: flex; gap: 10px; justify-content: center; padding: 10px; flex-wrap: wrap; position: relative; }
@@ -83,6 +86,8 @@ const PAGE = `<!DOCTYPE html>
     #typing { min-height: 18px; padding: 0 12px; font-size: 13px; opacity: .8; }
     #chatForm { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
     #chatInput { flex: 1; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
+    #picBtn { display: flex; align-items: center; padding: 0 10px; border-radius: 8px; background: var(--panel2); cursor: pointer; font-size: 18px; }
+    .msg img { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border-radius: 8px; }
     #chatForm button { padding: 10px 14px; border: none; border-radius: 8px; background: #5b6cff; color: #fff; cursor: pointer; }
     #toasts { position: fixed; top: 14px; right: 14px; z-index: 30; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
     .toast { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 5px solid #5b6cff; padding: 10px 14px; border-radius: 10px; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: toastIn .25s ease-out, toastOut .4s ease-in 3.6s forwards; }
@@ -157,6 +162,7 @@ const PAGE = `<!DOCTYPE html>
       <div id="typing"></div>
       <form id="chatForm">
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
+        <label id="picBtn" title="Send a picture">📷<input type="file" id="picFile" accept="image/*" style="display:none"></label>
         <button type="submit">Send</button>
       </form>
     </div>
@@ -283,7 +289,7 @@ const PAGE = `<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='label'></span>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span>";
         videos.appendChild(tile);
       }
       const v = tile.querySelector("video");
@@ -313,6 +319,22 @@ const PAGE = `<!DOCTYPE html>
         if (e.candidate) ws.send(JSON.stringify({ type: "ice", to: id, candidate: e.candidate }));
       };
       pc.ontrack = (e) => addTile(id, name, e.streams[0], false);
+      let leavingTimer = null;
+      const setLeaving = (on) => {
+        const tile = document.getElementById("tile-" + id);
+        if (tile) tile.classList.toggle("leaving", on);
+      };
+      const checkState = () => {
+        const s = pc.connectionState || pc.iceConnectionState;
+        clearTimeout(leavingTimer);
+        if (s === "disconnected" || s === "failed" || s === "closed") {
+          leavingTimer = setTimeout(() => setLeaving(true), 800);
+        } else {
+          setLeaving(false);
+        }
+      };
+      pc.onconnectionstatechange = checkState;
+      pc.oniceconnectionstatechange = checkState;
       return pc;
     }
 
@@ -391,7 +413,13 @@ const PAGE = `<!DOCTYPE html>
       who.textContent = m.name + ": ";
       who.style.color = colorFor(m.name);
       const text = document.createElement("span");
-      text.textContent = m.text;
+      text.textContent = m.text || "";
+      let pic = null;
+      if (m.image) {
+        pic = document.createElement("img");
+        pic.src = m.image;
+        pic.onload = () => { messagesBox.scrollTop = messagesBox.scrollHeight; };
+      }
       const rb = document.createElement("button");
       rb.className = "reactBtn";
       rb.textContent = "\u{1F642}";
@@ -416,7 +444,7 @@ const PAGE = `<!DOCTYPE html>
         document.querySelectorAll(".miniPicker").forEach((p) => { p.style.display = "none"; });
         mini.style.display = open ? "none" : "flex";
       };
-      div.appendChild(who); div.appendChild(text); div.appendChild(rb); div.appendChild(mini); div.appendChild(reacts);
+      div.appendChild(who); div.appendChild(text); if (pic) div.appendChild(pic); div.appendChild(rb); div.appendChild(mini); div.appendChild(reacts);
       messagesBox.appendChild(div);
       messagesBox.scrollTop = messagesBox.scrollHeight;
       msgEls[m.msgId] = { reacts, counts: {} };
@@ -547,7 +575,7 @@ const PAGE = `<!DOCTYPE html>
         addMessage(msg);
         if (msg.fromId !== myId) {
           ding();
-          if (chatPanel.style.display !== "flex") showToast(msg.name, msg.text);
+          if (chatPanel.style.display !== "flex") showToast(msg.name, msg.text || "sent a picture");
         }
       }
 
@@ -635,6 +663,15 @@ const PAGE = `<!DOCTYPE html>
       iAmTyping = false;
       ws.send(JSON.stringify({ type: "typing", on: false }));
     };
+    document.getElementById("picFile").onchange = (e) => {
+      const file = e.target.files[0];
+      e.target.value = "";
+      if (!file || !file.type.startsWith("image/")) return;
+      if (file.size > 2 * 1024 * 1024) { showToast("Picture", "That picture is over 2 MB. Try a smaller one."); return; }
+      const reader = new FileReader();
+      reader.onload = () => ws.send(JSON.stringify({ type: "chat", text: "", image: reader.result }));
+      reader.readAsDataURL(file);
+    };
     document.addEventListener("click", () => {
       document.querySelectorAll(".miniPicker").forEach((p) => { p.style.display = "none"; });
     });
@@ -656,12 +693,12 @@ const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
 
 const ROOM3_CODE = "1201";
 const VALID_ROOMS = ["room1", "room2", "room3"];
 const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
-const MAX_HISTORY = 100;
+const MAX_HISTORY = 40;
 const rooms = {};
 const history = { room1: [], room2: [], room3: [] };
 const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
@@ -754,8 +791,10 @@ wss.on("connection", (ws) => {
 
     if (msg.type === "chat" && ws.room) {
       const text = String(msg.text || "").trim().slice(0, 500);
-      if (!text) return;
-      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, reacts: [] };
+      let image = null;
+      if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
+      if (!text && !image) return;
+      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [] };
       history[ws.room].push(entry);
       if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
       typers[ws.room].delete(ws.id);
