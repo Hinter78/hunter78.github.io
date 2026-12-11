@@ -1,4 +1,3 @@
-// PART 1 - server setup and the start of the page
 const express = require("express");
 const http = require("http");
 const { WebSocketServer } = require("ws");
@@ -54,8 +53,7 @@ const PAGE = `<!DOCTYPE html>
     .house .win { position: absolute; width: 16px; height: 16px; background: #ffcf5a; box-shadow: 0 0 14px 4px rgba(255, 207, 90, .75); animation: glow 3s ease-in-out infinite; }
     @keyframes glow { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
     .tree { position: absolute; bottom: 36px; width: 0; height: 0; border-left: 18px solid transparent; border-right: 18px solid transparent; border-bottom: 62px solid #0f4d2b; }
-    .tree::after { content: ""; position: absolute; left: -6px; top: 62px; width: 12px; height: 12px; background: #4a2e1a; }// PART 2 - in-call styles, then the page layout
-// (paste this right after the part 1 block when you assemble the file)
+    .tree::after { content: ""; position: absolute; left: -6px; top: 62px; width: 12px; height: 12px; background: #4a2e1a; }
     #call { display: none; height: 100%; }
     #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
@@ -158,8 +156,9 @@ const PAGE = `<!DOCTYPE html>
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
         <button type="submit">Send</button>
       </form>
-    </div>// PART 3 - page script, first half: setup, helpers, backgrounds
-// (paste this right after the part 2 block)
+    </div>
+  </div>
+
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
   <script>
     const roomSelect = document.getElementById("room");
@@ -379,8 +378,7 @@ const PAGE = `<!DOCTYPE html>
       const img = new Image();
       img.onload = () => { bgImage = img; startBackground("image"); bgPanel.style.display = "none"; };
       img.src = URL.createObjectURL(file);
-    };  </div>// PART 4 - page script, second half: chat, reactions, joining, buttons
-// (paste this right after the part 3 block)
+    };
 
     const msgEls = {};
     function addMessage(m) {
@@ -475,18 +473,22 @@ const PAGE = `<!DOCTYPE html>
       connect(name, false);
     }
 
+    function showRoomList(rooms) {
+      const el = document.getElementById("roomList");
+      el.innerHTML = "";
+      ["room1", "room2", "room3"].forEach((r, i) => {
+        const who = rooms[r] || [];
+        const line = document.createElement("div");
+        line.textContent = "Room " + (i + 1) + ": " + (who.length ? who.length + " in call (" + who.join(", ") + ")" : "empty");
+        el.appendChild(line);
+      });
+    }
+
     async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") {
-        const el = document.getElementById("roomList");
-        el.innerHTML = "";
-        ["room1", "room2", "room3"].forEach((r, i) => {
-          const who = msg.rooms[r] || [];
-          const line = document.createElement("div");
-          line.textContent = "Room " + (i + 1) + ": " + (who.length ? who.length + " in call (" + who.join(", ") + ")" : "empty");
-          el.appendChild(line);
-        });
+        showRoomList(msg.rooms);
         return;
       }
 
@@ -625,13 +627,12 @@ const PAGE = `<!DOCTYPE html>
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const peek = new WebSocket(proto + "://" + location.host);
       peek.onopen = () => peek.send(JSON.stringify({ type: "watchrooms" }));
-      peek.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "rooms") onServerMessage(e); };
+      peek.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "rooms") showRoomList(m.rooms); };
       window.__peek = peek;
     })();
   </script>
 </body>
-</html>`;// PART 5 - the server (this goes last)
-// (paste this right after the part 4 block)
+</html>`;
 
 const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
@@ -672,7 +673,6 @@ function broadcastRooms() {
 }
 
 function broadcastTyping(room) {
-  const names = [...typers[room].values()];
   roomMembers(room).forEach((p) => {
     const others = [...typers[room].entries()].filter(([id]) => id !== p.id).map(([, n]) => n);
     send(p, { type: "typing", names: others });
