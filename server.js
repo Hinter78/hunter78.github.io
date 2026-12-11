@@ -13,7 +13,7 @@ const PAGE = `<!DOCTYPE html>
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
-    #themeBtn { position: fixed; top: 52px; right: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
+    #themeBtn { position: fixed; top: 52px; left: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
     #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #060b24 0%, #14224f 55%, #2c3e73 100%); color: #fff; }
     body.light #join { background: linear-gradient(to bottom, #8fb4e8 0%, #c5daf5 55%, #e8f0fb 100%); color: #14161f; }
     #join > .box { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 34px; background: rgba(10, 16, 40, 0.72); border-radius: 18px; border: 3px solid transparent; animation: boxGlow 4s linear infinite; backdrop-filter: blur(4px); color: #fff; }
