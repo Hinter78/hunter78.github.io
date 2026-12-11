@@ -7,7 +7,7 @@ const PAGE = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Friends Call</title>
+  <​title>Friends Call<​/title>
   <style>
     :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
@@ -96,6 +96,15 @@ const PAGE = `<!DOCTYPE html>
     @keyframes toastOut { to { opacity: 0; transform: translateY(-10px); } }
     #bgPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; }
     #bgPanel button, #bgPanel label { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; text-align: center; }
+    .hostBar { position: absolute; top: 8px; right: 8px; display: none; gap: 4px; z-index: 6; }
+    .hostBar button { font-size: 12px; padding: 4px 7px; border: none; border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; }
+    .hostBar button.on { background: #d9435a; }
+    body.isHost .hostBar { display: flex; }
+    #hostPanel { display: none; position: absolute; bottom: 62px; right: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; }
+    #hostPanel button { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
+    #hostPanel button.on { background: #d9435a; color: #fff; }
+    #hostBtn { display: none; }
+    body.isHost #hostBtn { display: inline-block; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
   </style>
 </head>
@@ -123,6 +132,7 @@ const PAGE = `<!DOCTYPE html>
     <div class="box">
       <h1>Friends Call</h1>
       <input id="name" placeholder="Your name" autofocus>
+      <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
       <label class="remember"><input type="checkbox" id="remember"> Remember me</label>
       <select id="room">
         <option value="room1">Room 1</option>
@@ -147,12 +157,19 @@ const PAGE = `<!DOCTYPE html>
           <button id="bgBlur">Blur background</button>
           <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
         </div>
+        <div id="hostPanel">
+          <button id="hpMute">Mute everyone</button>
+          <button id="hpCam">Turn off everyone's cameras</button>
+          <button id="hpShare">Block screen sharing for everyone</button>
+          <button id="hpChat">Lock the chat for everyone</button>
+        </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
         <button id="bgBtn">Background</button>
         <button id="share">Share screen</button>
         <button id="react">React</button>
         <button id="chatBtn">Chat</button>
+        <button id="hostBtn">Host controls</button>
         <button class="leave" id="leave">Leave</button>
       </div>
     </div>
@@ -174,6 +191,7 @@ const PAGE = `<!DOCTYPE html>
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
     const nameInput = document.getElementById("name");
+    const hunterCodeInput = document.getElementById("hunterCode");
     const rememberBox = document.getElementById("remember");
     const videos = document.getElementById("videos");
     const chatPanel = document.getElementById("chat");
@@ -184,6 +202,7 @@ const PAGE = `<!DOCTYPE html>
     const toasts = document.getElementById("toasts");
     const picker = document.getElementById("emojiPicker");
     const bgPanel = document.getElementById("bgPanel");
+    const hostPanel = document.getElementById("hostPanel");
     const EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
     const CHAT_EMOJIS = ["\u{1F602}", "\u{1F44D}", "\u2764\uFE0F", "\u{1F62E}"];
 
@@ -206,6 +225,13 @@ const PAGE = `<!DOCTYPE html>
       if (rememberBox.checked) localStorage.setItem("savedName", nameInput.value.trim());
       else localStorage.removeItem("savedName");
     }
+
+    function updateHunterBox() {
+      hunterCodeInput.style.display = nameInput.value.trim() === "Hunter" ? "block" : "none";
+    }
+    nameInput.addEventListener("input", updateHunterBox);
+    updateHunterBox();
+    hunterCodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
 
     (function decorate() {
       const lights = document.getElementById("lights");
@@ -230,6 +256,9 @@ const PAGE = `<!DOCTYPE html>
 
     const peers = {};
     let ws, rawStream, localStream, myId, myName = "", screenStream = null, chatOnlyMode = false;
+    let isHost = false;
+    let hostForced = { mute: false, cam: false, share: false, chat: false };
+    let roomLocks = { mute: false, cam: false, share: false, chat: false };
     const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
     let audioCtx = null;
@@ -282,6 +311,35 @@ const PAGE = `<!DOCTYPE html>
       setTimeout(() => f.remove(), 2500);
     }
 
+    function addHostBar(tile, id) {
+      if (id === "me" || tile.querySelector(".hostBar")) return;
+      const bar = document.createElement("div");
+      bar.className = "hostBar";
+      const defs = [
+        ["mute", "Mute"],
+        ["cam", "Cam off"],
+        ["share", "No share"],
+        ["chat", "No chat"],
+        ["kick", "Kick"]
+      ];
+      defs.forEach(([action, label]) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.dataset.action = action;
+        b.onclick = () => {
+          if (action === "kick") {
+            if (confirm("Kick this person?")) ws.send(JSON.stringify({ type: "hostkick", target: id }));
+          } else {
+            const on = !b.classList.contains("on");
+            b.classList.toggle("on", on);
+            ws.send(JSON.stringify({ type: "hostforce", target: id, action, on }));
+          }
+        };
+        bar.appendChild(b);
+      });
+      tile.appendChild(bar);
+    }
+
     const camOffState = {};
     function addTile(id, name, stream, muted, camOff) {
       let tile = document.getElementById("tile-" + id);
@@ -292,6 +350,7 @@ const PAGE = `<!DOCTYPE html>
         tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span>";
         videos.appendChild(tile);
       }
+      addHostBar(tile, id);
       const v = tile.querySelector("video");
       v.srcObject = stream;
       v.muted = !!muted;
@@ -458,6 +517,7 @@ const PAGE = `<!DOCTYPE html>
     }
 
     async function startShare() {
+      if (roomLocks.share || hostForced.share) { showToast("Host", "Screen sharing is turned off for you."); return; }
       try { screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true }); } catch (e) { return; }
       const screenTrack = screenStream.getVideoTracks()[0];
       setOutgoingVideo(screenTrack);
@@ -487,7 +547,7 @@ const PAGE = `<!DOCTYPE html>
       const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(proto + "://" + location.host);
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: "join", room: roomSelect.value, name, code: codeInput.value.trim(), chatOnly: !wantCall }));
+        ws.send(JSON.stringify({ type: "join", room: roomSelect.value, name, code: codeInput.value.trim(), hunterCode: hunterCodeInput.value.trim(), chatOnly: !wantCall }));
       };
       ws.onclose = () => { if (document.getElementById("call").style.display === "flex") location.reload(); };
       ws.onmessage = onServerMessage;
@@ -527,7 +587,37 @@ const PAGE = `<!DOCTYPE html>
       });
     }
 
-    async function onServerMessage(event) {
+    function applyForce(action, on) {
+      hostForced[action] = on;
+      if (action === "mute" && rawStream) {
+        const t = rawStream.getAudioTracks()[0];
+        if (on) { t.enabled = false; document.getElementById("mute").textContent = "Unmute"; showToast("Host", "You were muted by the host."); }
+        else showToast("Host", "You can unmute yourself again.");
+      }
+      if (action === "cam" && rawStream) {
+        const t = rawStream.getVideoTracks()[0];
+        if (on) {
+          t.enabled = false;
+          document.getElementById("cam").textContent = "Camera on";
+          addTile("me", myName + " (you)", localStream, true, true);
+          ws.send(JSON.stringify({ type: "camstate", off: true }));
+          showToast("Host", "Your camera was turned off by the host.");
+        } else showToast("Host", "You can turn your camera on again.");
+      }
+      if (action === "share") {
+        if (on && screenStream) stopShare();
+        showToast("Host", on ? "Screen sharing is turned off for you." : "You can share your screen again.");
+      }
+      if (action === "chat") {
+        showToast("Host", on ? "Chat is turned off for you." : "You can chat again.");
+      }
+    }
+
+    function chatBlocked() {
+      return !isHost && (hostForced.chat || roomLocks.chat);
+    }
+
+        async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") {
@@ -542,8 +632,50 @@ const PAGE = `<!DOCTYPE html>
         return;
       }
 
+      if (msg.type === "kicked") {
+        alert("You were removed from the call by the host.");
+        leaveCall();
+        return;
+      }
+
+      if (msg.type === "force") {
+        applyForce(msg.action, !!msg.on);
+        return;
+      }
+
+      if (msg.type === "locks") {
+        const before = roomLocks;
+        roomLocks = msg.locks;
+        if (!isHost) {
+          if (roomLocks.mute && !before.mute && rawStream) {
+            rawStream.getAudioTracks()[0].enabled = false;
+            document.getElementById("mute").textContent = "Unmute";
+            showToast("Host", "Everyone was muted by the host.");
+          }
+          if (roomLocks.cam && !before.cam && rawStream) {
+            rawStream.getVideoTracks()[0].enabled = false;
+            document.getElementById("cam").textContent = "Camera on";
+            addTile("me", myName + " (you)", localStream, true, true);
+            ws.send(JSON.stringify({ type: "camstate", off: true }));
+            showToast("Host", "Everyone's cameras were turned off by the host.");
+          }
+          if (roomLocks.share && !before.share) {
+            if (screenStream) stopShare();
+            showToast("Host", "Screen sharing was turned off for everyone.");
+          }
+          if (roomLocks.chat && !before.chat) showToast("Host", "The chat was locked by the host.");
+          if (!roomLocks.chat && before.chat) showToast("Host", "The chat was unlocked.");
+        }
+        const names = { mute: "hpMute", cam: "hpCam", share: "hpShare", chat: "hpChat" };
+        Object.keys(names).forEach((k) => document.getElementById(names[k]).classList.toggle("on", !!roomLocks[k]));
+        return;
+      }
+
       if (msg.type === "joined") {
         myId = msg.id;
+        isHost = !!msg.host;
+        if (isHost) document.body.classList.add("isHost");
+        roomLocks = msg.locks || roomLocks;
         document.getElementById("join").style.display = "none";
         document.getElementById("call").style.display = "flex";
         document.getElementById("chatTitle").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
@@ -628,11 +760,13 @@ const PAGE = `<!DOCTYPE html>
 
     document.getElementById("mute").onclick = (e) => {
       const t = rawStream.getAudioTracks()[0];
+      if (!t.enabled && !isHost && (hostForced.mute || roomLocks.mute)) { showToast("Host", "The host has muted you."); return; }
       t.enabled = !t.enabled;
       e.target.textContent = t.enabled ? "Mute" : "Unmute";
     };
     document.getElementById("cam").onclick = (e) => {
       const t = rawStream.getVideoTracks()[0];
+      if (!t.enabled && !isHost && (hostForced.cam || roomLocks.cam)) { showToast("Host", "The host has turned your camera off."); return; }
       t.enabled = !t.enabled;
       e.target.textContent = t.enabled ? "Camera off" : "Camera on";
       addTile("me", myName + " (you)", localStream, true, !t.enabled);
@@ -647,14 +781,23 @@ const PAGE = `<!DOCTYPE html>
       }
     };
 
+    document.getElementById("hostBtn").onclick = () => { hostPanel.style.display = hostPanel.style.display === "flex" ? "none" : "flex"; };
+    [["hpMute", "mute"], ["hpCam", "cam"], ["hpShare", "share"], ["hpChat", "chat"]].forEach(([btnId, key]) => {
+      document.getElementById(btnId).onclick = () => {
+        ws.send(JSON.stringify({ type: "hostlock", key, on: !roomLocks[key] }));
+      };
+    });
+
     let typingTimer = null, iAmTyping = false;
     document.getElementById("chatInput").addEventListener("input", () => {
+      if (chatBlocked()) return;
       if (!iAmTyping) { iAmTyping = true; ws.send(JSON.stringify({ type: "typing", on: true })); }
       clearTimeout(typingTimer);
       typingTimer = setTimeout(() => { iAmTyping = false; ws.send(JSON.stringify({ type: "typing", on: false })); }, 1800);
     });
     document.getElementById("chatForm").onsubmit = (e) => {
       e.preventDefault();
+      if (chatBlocked()) { showToast("Host", "Chat is turned off for you."); return; }
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
       if (!text) return;
@@ -666,6 +809,7 @@ const PAGE = `<!DOCTYPE html>
     document.getElementById("picFile").onchange = (e) => {
       const file = e.target.files[0];
       e.target.value = "";
+      if (chatBlocked()) { showToast("Host", "Chat is turned off for you."); return; }
       if (!file || !file.type.startsWith("image/")) return;
       if (file.size > 2 * 1024 * 1024) { showToast("Picture", "That picture is over 2 MB. Try a smaller one."); return; }
       const reader = new FileReader();
@@ -696,12 +840,15 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
 
 const ROOM3_CODE = "1201";
+const HUNTER_CODE = "120113";
 const VALID_ROOMS = ["room1", "room2", "room3"];
 const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
 const MAX_HISTORY = 40;
 const rooms = {};
 const history = { room1: [], room2: [], room3: [] };
 const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
+const newLocks = () => ({ mute: false, cam: false, share: false, chat: false });
+const roomLocks = { room1: newLocks(), room2: newLocks(), room3: newLocks() };
 const watchers = new Set();
 let nextId = 1;
 let nextMsgId = 1;
@@ -742,6 +889,11 @@ function removeFromRoom(ws) {
     for (const p of rooms[ws.room].values()) {
       if (!ws.chatOnly) send(p, { type: "left", id: ws.id });
     }
+    // when the last host leaves, clear the room-wide locks so nobody stays stuck
+    if (ws.isHost && !roomMembers(ws.room).some((p) => p.isHost)) {
+      roomLocks[ws.room] = newLocks();
+      for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
+    }
     broadcastTyping(ws.room);
     broadcastRooms();
   }
@@ -751,6 +903,8 @@ wss.on("connection", (ws) => {
   ws.id = String(nextId++);
   ws.room = null;
   ws.chatOnly = false;
+  ws.isHost = false;
+  ws.forced = { mute: false, cam: false, share: false, chat: false };
   ws.isAlive = true;
   ws.on("pong", () => { ws.isAlive = true; });
 
@@ -771,14 +925,20 @@ wss.on("connection", (ws) => {
         send(ws, { type: "error", message: "Wrong code for Room 3." });
         return;
       }
+      const joinName = String(msg.name || "Guest").slice(0, 30);
+      if (joinName.trim() === "Hunter" && msg.hunterCode !== HUNTER_CODE) {
+        send(ws, { type: "error", message: "Wrong code for the name Hunter." });
+        return;
+      }
       ws.room = msg.room;
       ws.chatOnly = !!msg.chatOnly;
-      ws.name = String(msg.name || "Guest").slice(0, 30);
+      ws.name = joinName;
+      ws.isHost = joinName.trim() === "Hunter";
       rooms[ws.room] = rooms[ws.room] || new Map();
       const room = rooms[ws.room];
 
       const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name }));
-      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room] });
+      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, locks: roomLocks[ws.room] });
       room.set(ws.id, ws);
 
       if (!ws.chatOnly) {
@@ -790,6 +950,7 @@ wss.on("connection", (ws) => {
     }
 
     if (msg.type === "chat" && ws.room) {
+      if (!ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
       const text = String(msg.text || "").trim().slice(0, 500);
       let image = null;
       if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
@@ -813,6 +974,7 @@ wss.on("connection", (ws) => {
     }
 
     if (msg.type === "typing" && ws.room) {
+      if (msg.on && !ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
       if (msg.on) typers[ws.room].set(ws.id, ws.name);
       else typers[ws.room].delete(ws.id);
       broadcastTyping(ws.room);
@@ -827,6 +989,30 @@ wss.on("connection", (ws) => {
     if (msg.type === "react" && ws.room && !ws.chatOnly) {
       if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
       for (const p of roomMembers(ws.room)) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
+    }
+
+    // ---- host powers: only a Hunter who joined with the code ----
+    if (msg.type === "hostkick" && ws.room && ws.isHost) {
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id) {
+        send(target, { type: "kicked" });
+        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+      }
+    }
+
+    if (msg.type === "hostforce" && ws.room && ws.isHost) {
+      if (!["mute", "cam", "share", "chat"].includes(msg.action)) return;
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id) {
+        target.forced[msg.action] = !!msg.on;
+        send(target, { type: "force", action: msg.action, on: !!msg.on });
+      }
+    }
+
+    if (msg.type === "hostlock" && ws.room && ws.isHost) {
+      if (!["mute", "cam", "share", "chat"].includes(msg.key)) return;
+      roomLocks[ws.room][msg.key] = !!msg.on;
+      for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
     }
 
     if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
