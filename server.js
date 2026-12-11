@@ -110,6 +110,10 @@ const PAGE = `<!DOCTYPE html>
     #countdown { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; background: repeating-linear-gradient(45deg, #c8283c 0, #c8283c 12px, #ffffff 12px, #ffffff 24px); color: #0f4d2b; padding: 6px 20px; border-radius: 16px; border: 3px solid #0f4d2b; font-size: 15px; font-weight: bold; text-shadow: 0 0 4px #fff, 0 0 6px #fff; pointer-events: none; white-space: nowrap; animation: countGlow 2.4s ease-in-out infinite; }
     @keyframes countGlow { 0%, 100% { box-shadow: 0 0 10px #ffd23b, 0 0 18px rgba(255, 210, 59, .5); } 50% { box-shadow: 0 0 20px #ffd23b, 0 0 34px rgba(255, 210, 59, .9); } }
     #santaBanner { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; background: rgba(10, 16, 40, .92); color: #fff; border: 3px solid #ffd23b; border-radius: 18px; padding: 24px 36px; font-size: 26px; font-weight: bold; text-align: center; box-shadow: 0 0 30px #ffd23b; pointer-events: none; }
+    #announceBanner { display: none; position: absolute; top: 90px; left: 50%; transform: translateX(-50%); z-index: 22; max-width: 80%; background: linear-gradient(135deg, #c8283c, #0f4d2b); color: #fff; border: 3px solid #ffd23b; border-radius: 16px; padding: 16px 28px; font-size: 22px; font-weight: bold; text-align: center; box-shadow: 0 0 26px #ffd23b; pointer-events: none; }
+    #bannedList { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    #bannedList .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--panel2); padding: 4px 8px; border-radius: 8px; }
+    #bannedList .row button { font-size: 12px; padding: 3px 8px; }
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
@@ -160,6 +164,7 @@ const PAGE = `<!DOCTYPE html>
       <div id="callLights"></div>
       <div id="countdown"></div>
       <div id="santaBanner"></div>
+      <div id="announceBanner"></div>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
@@ -174,6 +179,9 @@ const PAGE = `<!DOCTYPE html>
           <button id="hpShare">Block screen sharing for everyone</button>
           <button id="hpChat">Lock the chat for everyone</button>
           <button id="hpSanta">Pick a secret Santa</button>
+          <button id="hpAnnounce">Send an announcement</button>
+          <div id="bannedTitle" style="font-size:13px;font-weight:bold;">Banned people</div>
+          <div id="bannedList"></div>
         </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
