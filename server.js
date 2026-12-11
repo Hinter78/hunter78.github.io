@@ -1,3 +1,4 @@
+// PART 1 - server setup and the start of the page
 const express = require("express");
 const http = require("http");
 const { WebSocketServer } = require("ws");
@@ -9,29 +10,25 @@ const PAGE = `<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Friends Call</title>
   <style>
-    :root {
-      --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111;
-    }
-    body.light {
-      --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111;
-    }
+    :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; }
+    body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
-
     #themeBtn { position: fixed; top: 52px; right: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
-
     #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #060b24 0%, #14224f 55%, #2c3e73 100%); color: #fff; }
     body.light #join { background: linear-gradient(to bottom, #8fb4e8 0%, #c5daf5 55%, #e8f0fb 100%); color: #14161f; }
-    #join > .box { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 36px; background: rgba(10, 16, 40, 0.72); border-radius: 18px; border: 3px solid transparent; animation: boxGlow 4s linear infinite; backdrop-filter: blur(4px); color: #fff; }
+    #join > .box { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 34px; background: rgba(10, 16, 40, 0.72); border-radius: 18px; border: 3px solid transparent; animation: boxGlow 4s linear infinite; backdrop-filter: blur(4px); color: #fff; }
     body.light #join > .box { background: rgba(255, 255, 255, 0.78); color: #14161f; }
     #join h1 { margin: 0; text-shadow: 0 0 14px rgba(255,255,255,.5); }
     body.light #join h1 { text-shadow: none; }
-    #join input, #join select, #join button { font-size: 18px; padding: 12px 18px; border-radius: 10px; border: none; width: 260px; }
-    #join button { background: #c8283c; color: #fff; cursor: pointer; }
-    #join button:hover { background: #e03348; }
+    #join input[type=text], #join input:not([type]), #join select, #join .btn { font-size: 18px; padding: 12px 18px; border-radius: 10px; border: none; width: 270px; }
+    #join .btn { background: #c8283c; color: #fff; cursor: pointer; }
+    #join .btn:hover { background: #e03348; }
+    #join .btn.alt { background: #3b5bdb; }
+    #join label.remember { font-size: 15px; display: flex; gap: 8px; align-items: center; }
     #error { color: #ff9b9b; min-height: 20px; }
     body.light #error { color: #c0222f; }
-
+    #roomList { font-size: 14px; opacity: .9; text-align: center; line-height: 1.5; }
     @keyframes boxGlow {
       0% { box-shadow: 0 0 18px #ff3b3b; border-color: #ff3b3b; }
       25% { box-shadow: 0 0 18px #ffd23b; border-color: #ffd23b; }
@@ -39,7 +36,6 @@ const PAGE = `<!DOCTYPE html>
       75% { box-shadow: 0 0 18px #3b9bff; border-color: #3b9bff; }
       100% { box-shadow: 0 0 18px #ff3b3b; border-color: #ff3b3b; }
     }
-
     .lights { position: absolute; left: 0; right: 0; top: 0; height: 46px; z-index: 4; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none; }
     .lights::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #0b3d1e; }
     .bulb { position: relative; width: 14px; height: 22px; margin-top: 8px; border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%; animation: twinkle 1.6s ease-in-out infinite; }
@@ -47,15 +43,10 @@ const PAGE = `<!DOCTYPE html>
     .bulb:nth-child(4n+2) { background: #ffd23b; color: #ffd23b; animation-delay: .4s; }
     .bulb:nth-child(4n+3) { background: #3bff6a; color: #3bff6a; animation-delay: .8s; }
     .bulb:nth-child(4n+4) { background: #3b9bff; color: #3b9bff; animation-delay: 1.2s; }
-    @keyframes twinkle {
-      0%, 100% { opacity: 1; box-shadow: 0 0 14px 4px currentColor; }
-      50% { opacity: .35; box-shadow: 0 0 4px 1px currentColor; }
-    }
-
+    @keyframes twinkle { 0%, 100% { opacity: 1; box-shadow: 0 0 14px 4px currentColor; } 50% { opacity: .35; box-shadow: 0 0 4px 1px currentColor; } }
     .snow { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
     .flake { position: absolute; top: -10px; background: #fff; border-radius: 50%; opacity: .85; animation: fall linear infinite; }
     @keyframes fall { to { transform: translateY(105vh) translateX(40px); } }
-
     .village { position: absolute; left: 0; right: 0; bottom: 0; height: 190px; z-index: 2; pointer-events: none; }
     .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; background: linear-gradient(to bottom, #f4f8ff, #cfdcf2); border-radius: 50% 50% 0 0 / 22px 22px 0 0; }
     .house { position: absolute; bottom: 30px; background: #3a2a3f; }
@@ -63,40 +54,42 @@ const PAGE = `<!DOCTYPE html>
     .house .win { position: absolute; width: 16px; height: 16px; background: #ffcf5a; box-shadow: 0 0 14px 4px rgba(255, 207, 90, .75); animation: glow 3s ease-in-out infinite; }
     @keyframes glow { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
     .tree { position: absolute; bottom: 36px; width: 0; height: 0; border-left: 18px solid transparent; border-right: 18px solid transparent; border-bottom: 62px solid #0f4d2b; }
-    .tree::after { content: ""; position: absolute; left: -6px; top: 62px; width: 12px; height: 12px; background: #4a2e1a; }
-
+    .tree::after { content: ""; position: absolute; left: -6px; top: 62px; width: 12px; height: 12px; background: #4a2e1a; }// PART 2 - in-call styles, then the page layout
+// (paste this right after the part 1 block when you assemble the file)
     #call { display: none; height: 100%; }
     #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
     .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; min-height: 200px; }
     .tile video { width: 100%; height: 100%; object-fit: cover; }
-    .tile span { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; padding: 2px 8px; border-radius: 6px; font-size: 14px; }
+    .tile .avatar { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #1c1f2e; }
+    .tile.camoff .avatar { display: flex; }
+    .avatar div { width: 96px; height: 96px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: bold; color: #fff; }
+    .tile span.label { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; padding: 2px 8px; border-radius: 6px; font-size: 14px; z-index: 2; }
     .float { position: absolute; bottom: 40px; font-size: 44px; pointer-events: none; animation: floatUp 2.4s ease-out forwards; z-index: 10; }
-    @keyframes floatUp {
-      0% { transform: translateY(0) scale(.6); opacity: 1; }
-      100% { transform: translateY(-190px) scale(1.4); opacity: 0; }
-    }
+    @keyframes floatUp { 0% { transform: translateY(0) scale(.6); opacity: 1; } 100% { transform: translateY(-190px) scale(1.4); opacity: 0; } }
     #controls { display: flex; gap: 10px; justify-content: center; padding: 10px; flex-wrap: wrap; position: relative; }
     #controls button { font-size: 16px; padding: 10px 18px; border: none; border-radius: 10px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #controls .leave { background: #d9435a; color: #fff; }
     #emojiPicker { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px; gap: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; }
     #emojiPicker button { font-size: 26px; padding: 6px 10px; background: transparent; }
-    #emojiPicker button:hover { background: var(--panel2); }
-
     #chat { display: none; width: 320px; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); }
     #chatTitle { padding: 12px; font-weight: bold; border-bottom: 1px solid var(--border); }
     #messages { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-    .msg { background: var(--panel2); padding: 6px 10px; border-radius: 8px; word-wrap: break-word; }
+    .msg { background: var(--panel2); padding: 6px 10px; border-radius: 8px; word-wrap: break-word; position: relative; }
+    .msgReacts { margin-top: 4px; font-size: 14px; }
+    .reactBtn { position: absolute; right: 6px; top: 4px; border: none; background: transparent; cursor: pointer; font-size: 14px; opacity: .5; }
+    .reactBtn:hover { opacity: 1; }
+    #typing { min-height: 18px; padding: 0 12px; font-size: 13px; opacity: .8; }
     #chatForm { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
     #chatInput { flex: 1; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
     #chatForm button { padding: 10px 14px; border: none; border-radius: 8px; background: #5b6cff; color: #fff; cursor: pointer; }
-
     #toasts { position: fixed; top: 14px; right: 14px; z-index: 30; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
     .toast { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 5px solid #5b6cff; padding: 10px 14px; border-radius: 10px; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: toastIn .25s ease-out, toastOut .4s ease-in 3.6s forwards; }
     .toast b { display: block; font-size: 13px; margin-bottom: 2px; }
     @keyframes toastIn { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
     @keyframes toastOut { to { opacity: 0; transform: translateY(-10px); } }
-
+    #bgPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; }
+    #bgPanel button, #bgPanel label { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; text-align: center; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
   </style>
 </head>
@@ -124,14 +117,17 @@ const PAGE = `<!DOCTYPE html>
     <div class="box">
       <h1>Friends Call</h1>
       <input id="name" placeholder="Your name" autofocus>
+      <label class="remember"><input type="checkbox" id="remember"> Remember me</label>
       <select id="room">
         <option value="room1">Room 1</option>
         <option value="room2">Room 2</option>
         <option value="room3">Room 3 (code needed)</option>
       </select>
       <input id="code" placeholder="Room 3 code" style="display:none">
+      <div id="roomList"></div>
       <div id="error"></div>
-      <button id="go">Join call</button>
+      <button class="btn" id="go">Join call</button>
+      <button class="btn alt" id="chatOnly">Chat only</button>
     </div>
   </div>
 
@@ -140,8 +136,14 @@ const PAGE = `<!DOCTYPE html>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
+        <div id="bgPanel">
+          <button id="bgNone">No background</button>
+          <button id="bgBlur">Blur background</button>
+          <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
+        </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
+        <button id="bgBtn">Background</button>
         <button id="share">Share screen</button>
         <button id="react">React</button>
         <button id="chatBtn">Chat</button>
@@ -151,25 +153,31 @@ const PAGE = `<!DOCTYPE html>
     <div id="chat">
       <div id="chatTitle">Chat</div>
       <div id="messages"></div>
+      <div id="typing"></div>
       <form id="chatForm">
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
         <button type="submit">Send</button>
       </form>
-    </div>
-  </div>
-
+    </div>// PART 3 - page script, first half: setup, helpers, backgrounds
+// (paste this right after the part 2 block)
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
   <script>
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
+    const nameInput = document.getElementById("name");
+    const rememberBox = document.getElementById("remember");
     const videos = document.getElementById("videos");
     const chatPanel = document.getElementById("chat");
     const messagesBox = document.getElementById("messages");
+    const typingBox = document.getElementById("typing");
     const shareBtn = document.getElementById("share");
     const themeBtn = document.getElementById("themeBtn");
     const toasts = document.getElementById("toasts");
     const picker = document.getElementById("emojiPicker");
+    const bgPanel = document.getElementById("bgPanel");
     const EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
+    const CHAT_EMOJIS = ["\u{1F602}", "\u{1F44D}", "\u2764\uFE0F", "\u{1F62E}"];
 
     (function theme() {
       if (localStorage.getItem("theme") === "light") document.body.classList.add("light");
@@ -182,20 +190,24 @@ const PAGE = `<!DOCTYPE html>
       };
     })();
 
+    (function remember() {
+      const saved = localStorage.getItem("savedName");
+      if (saved) { nameInput.value = saved; rememberBox.checked = true; }
+    })();
+    function saveNameIfWanted() {
+      if (rememberBox.checked) localStorage.setItem("savedName", nameInput.value.trim());
+      else localStorage.removeItem("savedName");
+    }
+
     (function decorate() {
       const lights = document.getElementById("lights");
-      for (let i = 0; i < 28; i++) {
-        const b = document.createElement("div");
-        b.className = "bulb";
-        lights.appendChild(b);
-      }
+      for (let i = 0; i < 28; i++) { const b = document.createElement("div"); b.className = "bulb"; lights.appendChild(b); }
       const snow = document.getElementById("snow");
       for (let i = 0; i < 70; i++) {
         const f = document.createElement("div");
         f.className = "flake";
         const size = 2 + Math.random() * 5;
-        f.style.width = size + "px";
-        f.style.height = size + "px";
+        f.style.width = size + "px"; f.style.height = size + "px";
         f.style.left = Math.random() * 100 + "%";
         f.style.animationDuration = 6 + Math.random() * 9 + "s";
         f.style.animationDelay = -Math.random() * 12 + "s";
@@ -209,28 +221,28 @@ const PAGE = `<!DOCTYPE html>
     };
 
     const peers = {};
-    let ws, localStream, myId, myName = "", screenStream = null;
+    let ws, rawStream, localStream, myId, myName = "", screenStream = null, chatOnlyMode = false;
     const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
     let audioCtx = null;
-    function ding() {
+    function tone(freqs, vol) {
       try {
         audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
         const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = "sine";
-        osc.frequency.setValueAtTime(880, now);
-        osc.frequency.setValueAtTime(1175, now + 0.09);
+        freqs.forEach((f, i) => osc.frequency.setValueAtTime(f, now + i * 0.1));
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.25, now + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(now);
-        osc.stop(now + 0.5);
+        gain.gain.exponentialRampToValueAtTime(vol, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1 * freqs.length + 0.3);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(now); osc.stop(now + 0.1 * freqs.length + 0.35);
       } catch (e) {}
     }
+    const ding = () => tone([880, 1175], 0.25);
+    const joinSound = () => tone([523, 784], 0.2);
+    const leaveSound = () => tone([784, 523], 0.2);
 
     function colorFor(name) {
       let h = 0;
@@ -243,12 +255,10 @@ const PAGE = `<!DOCTYPE html>
       t.className = "toast";
       t.style.borderLeftColor = colorFor(name);
       const b = document.createElement("b");
-      b.textContent = name;
-      b.style.color = colorFor(name);
+      b.textContent = name; b.style.color = colorFor(name);
       const s = document.createElement("span");
       s.textContent = text.length > 80 ? text.slice(0, 80) + "..." : text;
-      t.appendChild(b);
-      t.appendChild(s);
+      t.appendChild(b); t.appendChild(s);
       toasts.appendChild(t);
       setTimeout(() => t.remove(), 4100);
     }
@@ -264,24 +274,32 @@ const PAGE = `<!DOCTYPE html>
       setTimeout(() => f.remove(), 2500);
     }
 
-    function addTile(id, name, stream, muted) {
+    const camOffState = {};
+    function addTile(id, name, stream, muted, camOff) {
       let tile = document.getElementById("tile-" + id);
       if (!tile) {
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><span></span>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='label'></span>";
         videos.appendChild(tile);
       }
       const v = tile.querySelector("video");
       v.srcObject = stream;
       v.muted = !!muted;
-      tile.querySelector("span").textContent = name;
+      tile.querySelector(".label").textContent = name;
+      const letter = tile.querySelector(".avatar div");
+      const baseName = name.replace(" (you)", "").replace("You (sharing screen)", myName);
+      letter.textContent = (baseName.trim()[0] || "?").toUpperCase();
+      letter.style.background = colorFor(baseName);
+      if (camOff !== undefined) camOffState[id] = camOff;
+      tile.classList.toggle("camoff", !!camOffState[id]);
     }
 
     function removeTile(id) {
       const t = document.getElementById("tile-" + id);
       if (t) t.remove();
+      delete camOffState[id];
       if (peers[id]) { peers[id].close(); delete peers[id]; }
     }
 
@@ -296,6 +314,75 @@ const PAGE = `<!DOCTYPE html>
       return pc;
     }
 
+    let bgMode = "none", bgImage = null, segmenter = null, bgCanvas = null, bgCtx = null, bgVideo = null, bgRunning = false, bgOutStream = null;
+    function setOutgoingVideo(track) {
+      Object.values(peers).forEach((pc) => {
+        const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+        if (sender) sender.replaceTrack(track);
+      });
+    }
+    function currentCameraTrack() {
+      return bgOutStream ? bgOutStream.getVideoTracks()[0] : rawStream.getVideoTracks()[0];
+    }
+    async function startBackground(mode) {
+      bgMode = mode;
+      if (mode === "none") {
+        bgRunning = false;
+        bgOutStream = null;
+        localStream = new MediaStream([rawStream.getVideoTracks()[0], rawStream.getAudioTracks()[0]]);
+        if (!screenStream) setOutgoingVideo(rawStream.getVideoTracks()[0]);
+        addTile("me", myName + " (you)", localStream, true);
+        return;
+      }
+      if (typeof SelfieSegmentation === "undefined") { showToast("Background", "Background tool could not load."); return; }
+      if (!segmenter) {
+        segmenter = new SelfieSegmentation({ locateFile: (f) => "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/" + f });
+        segmenter.setOptions({ modelSelection: 1 });
+        segmenter.onResults(drawBackgroundFrame);
+        bgVideo = document.createElement("video");
+        bgVideo.muted = true; bgVideo.playsInline = true;
+        bgVideo.srcObject = new MediaStream([rawStream.getVideoTracks()[0]]);
+        await bgVideo.play();
+        bgCanvas = document.createElement("canvas");
+        bgCanvas.width = 640; bgCanvas.height = 480;
+        bgCtx = bgCanvas.getContext("2d");
+      }
+      bgOutStream = bgCanvas.captureStream(24);
+      localStream = new MediaStream([bgOutStream.getVideoTracks()[0], rawStream.getAudioTracks()[0]]);
+      if (!screenStream) setOutgoingVideo(bgOutStream.getVideoTracks()[0]);
+      addTile("me", myName + " (you)", localStream, true);
+      if (!bgRunning) { bgRunning = true; bgLoop(); }
+    }
+    async function bgLoop() {
+      if (!bgRunning) return;
+      try { await segmenter.send({ image: bgVideo }); } catch (e) {}
+      requestAnimationFrame(bgLoop);
+    }
+    function drawBackgroundFrame(results) {
+      const w = bgCanvas.width, h = bgCanvas.height;
+      bgCtx.save();
+      bgCtx.clearRect(0, 0, w, h);
+      bgCtx.drawImage(results.segmentationMask, 0, 0, w, h);
+      bgCtx.globalCompositeOperation = "source-in";
+      bgCtx.drawImage(results.image, 0, 0, w, h);
+      bgCtx.globalCompositeOperation = "destination-over";
+      if (bgMode === "image" && bgImage) bgCtx.drawImage(bgImage, 0, 0, w, h);
+      else { bgCtx.filter = "blur(14px)"; bgCtx.drawImage(results.image, 0, 0, w, h); bgCtx.filter = "none"; }
+      bgCtx.restore();
+    }
+    document.getElementById("bgBtn").onclick = () => { bgPanel.style.display = bgPanel.style.display === "flex" ? "none" : "flex"; };
+    document.getElementById("bgNone").onclick = () => { startBackground("none"); bgPanel.style.display = "none"; };
+    document.getElementById("bgBlur").onclick = () => { startBackground("blur"); bgPanel.style.display = "none"; };
+    document.getElementById("bgFile").onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => { bgImage = img; startBackground("image"); bgPanel.style.display = "none"; };
+      img.src = URL.createObjectURL(file);
+    };  </div>// PART 4 - page script, second half: chat, reactions, joining, buttons
+// (paste this right after the part 3 block)
+
+    const msgEls = {};
     function addMessage(m) {
       const div = document.createElement("div");
       div.className = "msg";
@@ -304,94 +391,132 @@ const PAGE = `<!DOCTYPE html>
       who.style.color = colorFor(m.name);
       const text = document.createElement("span");
       text.textContent = m.text;
-      div.appendChild(who);
-      div.appendChild(text);
+      const rb = document.createElement("button");
+      rb.className = "reactBtn";
+      rb.textContent = "\u{1F642}";
+      rb.title = "React";
+      const reacts = document.createElement("div");
+      reacts.className = "msgReacts";
+      rb.onclick = () => {
+        const choices = CHAT_EMOJIS;
+        const pick = choices[(choices.indexOf(rb.dataset.last || "") + 1) % choices.length];
+        rb.dataset.last = pick;
+        ws.send(JSON.stringify({ type: "msgreact", msgId: m.msgId, emoji: pick }));
+      };
+      div.appendChild(who); div.appendChild(text); div.appendChild(rb); div.appendChild(reacts);
       messagesBox.appendChild(div);
       messagesBox.scrollTop = messagesBox.scrollHeight;
+      msgEls[m.msgId] = { reacts, counts: {} };
+      (m.reacts || []).forEach((r) => applyMsgReact(m.msgId, r.emoji, r.count));
     }
-
-    function setOutgoingVideo(track) {
-      Object.values(peers).forEach((pc) => {
-        const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
-        if (sender) sender.replaceTrack(track);
-      });
+    function applyMsgReact(msgId, emoji, count) {
+      const entry = msgEls[msgId];
+      if (!entry) return;
+      entry.counts[emoji] = count;
+      entry.reacts.textContent = Object.keys(entry.counts).map((e) => e + " " + entry.counts[e]).join("   ");
     }
 
     async function startShare() {
-      try {
-        screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      } catch (e) {
-        return;
-      }
+      try { screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true }); } catch (e) { return; }
       const screenTrack = screenStream.getVideoTracks()[0];
       setOutgoingVideo(screenTrack);
-      const mine = new MediaStream([screenTrack]);
-      addTile("me", "You (sharing screen)", mine, true);
+      addTile("me", "You (sharing screen)", new MediaStream([screenTrack]), true, false);
       shareBtn.textContent = "Stop sharing";
       screenTrack.onended = stopShare;
     }
-
     function stopShare() {
       if (!screenStream) return;
       screenStream.getTracks().forEach((t) => t.stop());
       screenStream = null;
-      const camTrack = localStream.getVideoTracks()[0];
-      setOutgoingVideo(camTrack);
-      addTile("me", myName + " (you)", localStream, true);
+      setOutgoingVideo(currentCameraTrack());
+      addTile("me", myName + " (you)", localStream, true, !rawStream.getVideoTracks()[0].enabled);
       shareBtn.textContent = "Share screen";
     }
 
     function leaveCall() {
       Object.keys(peers).forEach((id) => { peers[id].close(); delete peers[id]; });
+      bgRunning = false;
       if (screenStream) screenStream.getTracks().forEach((t) => t.stop());
-      if (localStream) localStream.getTracks().forEach((t) => t.stop());
+      if (rawStream) rawStream.getTracks().forEach((t) => t.stop());
       if (ws) { ws.onclose = null; ws.close(); }
       location.reload();
     }
 
-    async function joinCall() {
-      const name = document.getElementById("name").value.trim();
-      if (!name) return;
-      myName = name;
-      errorBox.textContent = "";
+    function connect(name, wantCall) {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(proto + "://" + location.host);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: "join", room: roomSelect.value, name, code: codeInput.value.trim(), chatOnly: !wantCall }));
+      };
+      ws.onclose = () => { if (document.getElementById("call").style.display === "flex") location.reload(); };
+      ws.onmessage = onServerMessage;
+    }
 
+    async function joinCall() {
+      const name = nameInput.value.trim();
+      if (!name) return;
+      myName = name; saveNameIfWanted(); chatOnlyMode = false;
+      errorBox.textContent = "";
       try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        rawStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
       } catch (e) {
         errorBox.textContent = "Allow camera and microphone to join.";
         return;
       }
+      localStream = rawStream;
+      connect(name, true);
+    }
 
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(proto + "://" + location.host);
+    function joinChatOnly() {
+      const name = nameInput.value.trim();
+      if (!name) return;
+      myName = name; saveNameIfWanted(); chatOnlyMode = true;
+      errorBox.textContent = "";
+      connect(name, false);
+    }
 
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: "join", room: roomSelect.value, name, code: codeInput.value.trim() }));
-      };
+    async function onServerMessage(event) {
+      const msg = JSON.parse(event.data);
 
-      ws.onclose = () => {
-        if (document.getElementById("call").style.display === "flex") location.reload();
-      };
+      if (msg.type === "rooms") {
+        const el = document.getElementById("roomList");
+        el.innerHTML = "";
+        ["room1", "room2", "room3"].forEach((r, i) => {
+          const who = msg.rooms[r] || [];
+          const line = document.createElement("div");
+          line.textContent = "Room " + (i + 1) + ": " + (who.length ? who.length + " in call (" + who.join(", ") + ")" : "empty");
+          el.appendChild(line);
+        });
+        return;
+      }
 
-      ws.onmessage = async (event) => {
-        const msg = JSON.parse(event.data);
+      if (msg.type === "error") {
+        errorBox.textContent = msg.message;
+        if (rawStream) rawStream.getTracks().forEach((t) => t.stop());
+        ws.onclose = null; ws.close();
+        return;
+      }
 
-        if (msg.type === "error") {
-          errorBox.textContent = msg.message;
-          localStream.getTracks().forEach((t) => t.stop());
-          ws.onclose = null;
-          ws.close();
-          return;
-        }
-
-        if (msg.type === "joined") {
-          myId = msg.id;
-          document.getElementById("join").style.display = "none";
-          document.getElementById("call").style.display = "flex";
-          document.getElementById("chatTitle").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
+      if (msg.type === "joined") {
+        myId = msg.id;
+        document.getElementById("join").style.display = "none";
+        document.getElementById("call").style.display = "flex";
+        document.getElementById("chatTitle").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
+        if (chatOnlyMode) {
+          chatPanel.style.display = "flex";
+          chatPanel.style.width = "100%";
+          document.getElementById("main").style.display = "none";
+          const back = document.createElement("button");
+          back.textContent = "Back";
+          back.style.cssText = "margin:10px;padding:8px 14px;border:none;border-radius:8px;background:#d9435a;color:#fff;cursor:pointer;";
+          back.onclick = leaveCall;
+          chatPanel.insertBefore(back, chatPanel.firstChild);
+        } else {
           if (!navigator.mediaDevices.getDisplayMedia) shareBtn.style.display = "none";
-          addTile("me", name + " (you)", localStream, true);
-          (msg.history || []).forEach(addMessage);
+          addTile("me", myName + " (you)", localStream, true, false);
+        }
+        (msg.history || []).forEach(addMessage);
+        if (!chatOnlyMode) {
           for (const p of msg.peers) {
             const pc = makePeer(p.id, p.name);
             const offer = await pc.createOffer();
@@ -399,67 +524,74 @@ const PAGE = `<!DOCTYPE html>
             ws.send(JSON.stringify({ type: "offer", to: p.id, offer }));
           }
         }
+      }
 
-        if (msg.type === "chat") {
-          addMessage(msg);
-          if (msg.fromId !== myId) {
-            ding();
-            if (chatPanel.style.display !== "flex") showToast(msg.name, msg.text);
-          }
+      if (msg.type === "chat") {
+        addMessage(msg);
+        if (msg.fromId !== myId) {
+          ding();
+          if (chatPanel.style.display !== "flex") showToast(msg.name, msg.text);
         }
+      }
 
-        if (msg.type === "react") {
-          floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
-        }
+      if (msg.type === "msgreact") applyMsgReact(msg.msgId, msg.emoji, msg.count);
 
-        if (msg.type === "offer") {
-          const pc = makePeer(msg.from, msg.name);
-          await pc.setRemoteDescription(msg.offer);
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          ws.send(JSON.stringify({ type: "answer", to: msg.from, answer }));
-          if (screenStream) setOutgoingVideo(screenStream.getVideoTracks()[0]);
-        }
+      if (msg.type === "typing") {
+        typingBox.textContent = msg.names.length ? msg.names.join(", ") + (msg.names.length > 1 ? " are typing..." : " is typing...") : "";
+      }
 
-        if (msg.type === "answer" && peers[msg.from]) {
-          await peers[msg.from].setRemoteDescription(msg.answer);
-          if (screenStream) setOutgoingVideo(screenStream.getVideoTracks()[0]);
-        }
+      if (msg.type === "camstate") {
+        const tile = document.getElementById("tile-" + msg.id);
+        camOffState[msg.id] = msg.off;
+        if (tile) tile.classList.toggle("camoff", !!msg.off);
+      }
 
-        if (msg.type === "ice" && peers[msg.from]) {
-          try { await peers[msg.from].addIceCandidate(msg.candidate); } catch {}
-        }
+      if (msg.type === "peerjoined") joinSound();
 
-        if (msg.type === "left") removeTile(msg.id);
-      };
+      if (msg.type === "react") floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
+
+      if (msg.type === "offer") {
+        const pc = makePeer(msg.from, msg.name);
+        await pc.setRemoteDescription(msg.offer);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        ws.send(JSON.stringify({ type: "answer", to: msg.from, answer }));
+        if (screenStream) setOutgoingVideo(screenStream.getVideoTracks()[0]);
+      }
+      if (msg.type === "answer" && peers[msg.from]) {
+        await peers[msg.from].setRemoteDescription(msg.answer);
+        if (screenStream) setOutgoingVideo(screenStream.getVideoTracks()[0]);
+      }
+      if (msg.type === "ice" && peers[msg.from]) {
+        try { await peers[msg.from].addIceCandidate(msg.candidate); } catch {}
+      }
+      if (msg.type === "left") { removeTile(msg.id); leaveSound(); }
     }
 
     EMOJIS.forEach((em) => {
       const b = document.createElement("button");
       b.textContent = em;
-      b.onclick = () => {
-        ws.send(JSON.stringify({ type: "react", emoji: em }));
-        picker.style.display = "none";
-      };
+      b.onclick = () => { ws.send(JSON.stringify({ type: "react", emoji: em })); picker.style.display = "none"; };
       picker.appendChild(b);
     });
-    document.getElementById("react").onclick = () => {
-      picker.style.display = picker.style.display === "flex" ? "none" : "flex";
-    };
+    document.getElementById("react").onclick = () => { picker.style.display = picker.style.display === "flex" ? "none" : "flex"; };
 
     document.getElementById("go").onclick = joinCall;
-    document.getElementById("name").addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
+    document.getElementById("chatOnly").onclick = joinChatOnly;
+    nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
     codeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
 
     document.getElementById("mute").onclick = (e) => {
-      const t = localStream.getAudioTracks()[0];
+      const t = rawStream.getAudioTracks()[0];
       t.enabled = !t.enabled;
       e.target.textContent = t.enabled ? "Mute" : "Unmute";
     };
     document.getElementById("cam").onclick = (e) => {
-      const t = localStream.getVideoTracks()[0];
+      const t = rawStream.getVideoTracks()[0];
       t.enabled = !t.enabled;
       e.target.textContent = t.enabled ? "Camera off" : "Camera on";
+      addTile("me", myName + " (you)", localStream, true, !t.enabled);
+      ws.send(JSON.stringify({ type: "camstate", off: !t.enabled }));
     };
     shareBtn.onclick = () => { if (screenStream) stopShare(); else startShare(); };
     document.getElementById("chatBtn").onclick = () => {
@@ -469,6 +601,13 @@ const PAGE = `<!DOCTYPE html>
         document.getElementById("chatInput").focus();
       }
     };
+
+    let typingTimer = null, iAmTyping = false;
+    document.getElementById("chatInput").addEventListener("input", () => {
+      if (!iAmTyping) { iAmTyping = true; ws.send(JSON.stringify({ type: "typing", on: true })); }
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => { iAmTyping = false; ws.send(JSON.stringify({ type: "typing", on: false })); }, 1800);
+    });
     document.getElementById("chatForm").onsubmit = (e) => {
       e.preventDefault();
       const input = document.getElementById("chatInput");
@@ -476,12 +615,23 @@ const PAGE = `<!DOCTYPE html>
       if (!text) return;
       ws.send(JSON.stringify({ type: "chat", text }));
       input.value = "";
+      iAmTyping = false;
+      ws.send(JSON.stringify({ type: "typing", on: false }));
     };
     document.getElementById("leave").onclick = leaveCall;
     window.addEventListener("beforeunload", () => { if (ws) ws.close(); });
+
+    (function watchRooms() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const peek = new WebSocket(proto + "://" + location.host);
+      peek.onopen = () => peek.send(JSON.stringify({ type: "watchrooms" }));
+      peek.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "rooms") onServerMessage(e); };
+      window.__peek = peek;
+    })();
   </script>
 </body>
-</html>`;
+</html>`;// PART 5 - the server (this goes last)
+// (paste this right after the part 4 block)
 
 const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
@@ -495,30 +645,69 @@ const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "
 const MAX_HISTORY = 100;
 const rooms = {};
 const history = { room1: [], room2: [], room3: [] };
+const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
+const watchers = new Set();
 let nextId = 1;
+let nextMsgId = 1;
 
 function send(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
 
+function roomMembers(room) {
+  return rooms[room] ? [...rooms[room].values()] : [];
+}
+
+function roomSummary() {
+  const out = {};
+  VALID_ROOMS.forEach((r) => {
+    out[r] = roomMembers(r).filter((p) => !p.chatOnly).map((p) => p.name);
+  });
+  return out;
+}
+
+function broadcastRooms() {
+  const summary = roomSummary();
+  watchers.forEach((w) => send(w, { type: "rooms", rooms: summary }));
+}
+
+function broadcastTyping(room) {
+  const names = [...typers[room].values()];
+  roomMembers(room).forEach((p) => {
+    const others = [...typers[room].entries()].filter(([id]) => id !== p.id).map(([, n]) => n);
+    send(p, { type: "typing", names: others });
+  });
+}
+
 function removeFromRoom(ws) {
+  watchers.delete(ws);
   if (ws.room && rooms[ws.room] && rooms[ws.room].has(ws.id)) {
     rooms[ws.room].delete(ws.id);
+    typers[ws.room].delete(ws.id);
     for (const p of rooms[ws.room].values()) {
-      send(p, { type: "left", id: ws.id });
+      if (!ws.chatOnly) send(p, { type: "left", id: ws.id });
     }
+    broadcastTyping(ws.room);
+    broadcastRooms();
   }
 }
 
 wss.on("connection", (ws) => {
   ws.id = String(nextId++);
   ws.room = null;
+  ws.chatOnly = false;
   ws.isAlive = true;
   ws.on("pong", () => { ws.isAlive = true; });
 
   ws.on("message", (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+
+    if (msg.type === "watchrooms") {
+      watchers.add(ws);
+      send(ws, { type: "rooms", rooms: roomSummary() });
+      return;
+    }
 
     if (msg.type === "join") {
       if (ws.room) return;
@@ -528,28 +717,59 @@ wss.on("connection", (ws) => {
         return;
       }
       ws.room = msg.room;
+      ws.chatOnly = !!msg.chatOnly;
       ws.name = String(msg.name || "Guest").slice(0, 30);
       rooms[ws.room] = rooms[ws.room] || new Map();
       const room = rooms[ws.room];
 
-      const others = [...room.values()].map((p) => ({ id: p.id, name: p.name }));
+      const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name }));
       send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room] });
-
       room.set(ws.id, ws);
+
+      if (!ws.chatOnly) {
+        for (const p of room.values()) {
+          if (p.id !== ws.id) send(p, { type: "peerjoined", id: ws.id, name: ws.name });
+        }
+      }
+      broadcastRooms();
     }
 
     if (msg.type === "chat" && ws.room) {
       const text = String(msg.text || "").trim().slice(0, 500);
       if (!text) return;
-      const entry = { type: "chat", name: ws.name, text };
+      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, reacts: [] };
       history[ws.room].push(entry);
       if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
-      for (const p of rooms[ws.room].values()) send(p, { ...entry, fromId: ws.id });
+      typers[ws.room].delete(ws.id);
+      for (const p of roomMembers(ws.room)) send(p, { ...entry, fromId: ws.id });
+      broadcastTyping(ws.room);
     }
 
-    if (msg.type === "react" && ws.room) {
+    if (msg.type === "msgreact" && ws.room) {
       if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
-      for (const p of rooms[ws.room].values()) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
+      const entry = history[ws.room].find((m) => m.msgId === msg.msgId);
+      if (!entry) return;
+      let r = entry.reacts.find((x) => x.emoji === msg.emoji);
+      if (!r) { r = { emoji: msg.emoji, count: 0 }; entry.reacts.push(r); }
+      r.count++;
+      for (const p of roomMembers(ws.room)) send(p, { type: "msgreact", msgId: msg.msgId, emoji: msg.emoji, count: r.count });
+    }
+
+    if (msg.type === "typing" && ws.room) {
+      if (msg.on) typers[ws.room].set(ws.id, ws.name);
+      else typers[ws.room].delete(ws.id);
+      broadcastTyping(ws.room);
+    }
+
+    if (msg.type === "camstate" && ws.room && !ws.chatOnly) {
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "camstate", id: ws.id, off: !!msg.off });
+      }
+    }
+
+    if (msg.type === "react" && ws.room && !ws.chatOnly) {
+      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
+      for (const p of roomMembers(ws.room)) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
     }
 
     if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
