@@ -1,4 +1,4 @@
-const express = require("express");
+noconst express = require("express");
 const http = require("http");
 const { WebSocketServer } = require("ws");
 
@@ -103,6 +103,13 @@ const PAGE = `<!DOCTYPE html>
     #hostPanel { display: none; position: absolute; bottom: 62px; right: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; }
     #hostPanel button { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #hostPanel button.on { background: #d9435a; color: #fff; }
+    #callSnow { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+    #callLights { position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 5; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none; }
+    #callLights::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #0b3d1e; }
+    #main { position: relative; }
+    #countdown { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; background: repeating-linear-gradient(45deg, #c8283c 0, #c8283c 12px, #ffffff 12px, #ffffff 24px); color: #0f4d2b; padding: 6px 20px; border-radius: 16px; border: 3px solid #0f4d2b; font-size: 15px; font-weight: bold; text-shadow: 0 0 4px #fff, 0 0 6px #fff; pointer-events: none; white-space: nowrap; animation: countGlow 2.4s ease-in-out infinite; }
+    @keyframes countGlow { 0%, 100% { box-shadow: 0 0 10px #ffd23b, 0 0 18px rgba(255, 210, 59, .5); } 50% { box-shadow: 0 0 20px #ffd23b, 0 0 34px rgba(255, 210, 59, .9); } }
+    #santaBanner { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; background: rgba(10, 16, 40, .92); color: #fff; border: 3px solid #ffd23b; border-radius: 18px; padding: 24px 36px; font-size: 26px; font-weight: bold; text-align: center; box-shadow: 0 0 30px #ffd23b; pointer-events: none; }
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
@@ -149,6 +156,10 @@ const PAGE = `<!DOCTYPE html>
 
   <div id="call">
     <div id="main">
+      <div id="callSnow"></div>
+      <div id="callLights"></div>
+      <div id="countdown"></div>
+      <div id="santaBanner"></div>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
@@ -162,6 +173,7 @@ const PAGE = `<!DOCTYPE html>
           <button id="hpCam">Turn off everyone's cameras</button>
           <button id="hpShare">Block screen sharing for everyone</button>
           <button id="hpChat">Lock the chat for everyone</button>
+          <button id="hpSanta">Pick a secret Santa</button>
         </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
@@ -248,6 +260,56 @@ const PAGE = `<!DOCTYPE html>
         snow.appendChild(f);
       }
     })();
+
+    (function decorateCall() {
+      const cl = document.getElementById("callLights");
+      for (let i = 0; i < 28; i++) { const b = document.createElement("div"); b.className = "bulb"; cl.appendChild(b); }
+      const cs = document.getElementById("callSnow");
+      for (let i = 0; i < 50; i++) {
+        const f = document.createElement("div");
+        f.className = "flake";
+        const size = 2 + Math.random() * 4;
+        f.style.width = size + "px"; f.style.height = size + "px";
+        f.style.left = Math.random() * 100 + "%";
+        f.style.animationDuration = 7 + Math.random() * 9 + "s";
+        f.style.animationDelay = -Math.random() * 12 + "s";
+        cs.appendChild(f);
+      }
+    })();
+
+    (function countdown() {
+      const el = document.getElementById("countdown");
+      function tick() {
+        const now = new Date();
+        let xmas = new Date(now.getFullYear(), 11, 25);
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const days = Math.round((xmas - today) / 86400000);
+        if (days === 0) el.textContent = "\u{1F384} Merry Christmas! \u{1F384}";
+        else if (days < 0) {
+          xmas = new Date(now.getFullYear() + 1, 11, 25);
+          const d2 = Math.round((xmas - today) / 86400000);
+          el.textContent = "\u{1F384} " + d2 + " days until Christmas";
+        } else el.textContent = "\u{1F384} " + days + (days === 1 ? " day" : " days") + " until Christmas";
+      }
+      tick();
+      setInterval(tick, 3600000);
+    })();
+
+    function showSanta(name) {
+      const banner = document.getElementById("santaBanner");
+      banner.textContent = "\u{1F385} Secret Santa: " + name + "! \u{1F381}";
+      banner.style.display = "block";
+      const tileId = name === myName ? "me" : null;
+      ding();
+      const tiles = [...document.querySelectorAll(".tile")];
+      tiles.forEach((t) => {
+        const lab = t.querySelector(".label");
+        if (lab && lab.textContent.indexOf(name) !== -1) {
+          for (let i = 0; i < 5; i++) setTimeout(() => floatEmoji(t.id.replace("tile-", ""), i % 2 ? "\u{1F381}" : "\u{1F384}"), i * 250);
+        }
+      });
+      setTimeout(() => { banner.style.display = "none"; }, 5000);
+    }
 
     roomSelect.onchange = () => {
       codeInput.style.display = roomSelect.value === "room3" ? "block" : "none";
@@ -354,7 +416,7 @@ const PAGE = `<!DOCTYPE html>
       const v = tile.querySelector("video");
       v.srcObject = stream;
       v.muted = !!muted;
-      tile.querySelector(".label").textContent = name;
+      tile.querySelector(".label").textContent = "\u{1F385} " + name;
       const letter = tile.querySelector(".avatar div");
       const baseName = name.replace(" (you)", "").replace("You (sharing screen)", myName);
       letter.textContent = (baseName.trim()[0] || "?").toUpperCase();
@@ -638,6 +700,11 @@ const PAGE = `<!DOCTYPE html>
         return;
       }
 
+      if (msg.type === "santa") {
+        showSanta(msg.name);
+        return;
+      }
+
       if (msg.type === "force") {
         applyForce(msg.action, !!msg.on);
         return;
@@ -690,7 +757,13 @@ const PAGE = `<!DOCTYPE html>
           chatPanel.insertBefore(back, chatPanel.firstChild);
         } else {
           if (!navigator.mediaDevices.getDisplayMedia) shareBtn.style.display = "none";
-          addTile("me", myName + " (you)", localStream, true, false);
+          // start with camera and microphone off
+          rawStream.getVideoTracks()[0].enabled = false;
+          rawStream.getAudioTracks()[0].enabled = false;
+          document.getElementById("cam").textContent = "Camera on";
+          document.getElementById("mute").textContent = "Unmute";
+          addTile("me", myName + " (you)", localStream, true, true);
+          ws.send(JSON.stringify({ type: "camstate", off: true }));
         }
         (msg.history || []).forEach(addMessage);
         if (!chatOnlyMode) {
@@ -781,6 +854,7 @@ const PAGE = `<!DOCTYPE html>
       }
     };
 
+    document.getElementById("hpSanta").onclick = () => { ws.send(JSON.stringify({ type: "hostsanta" })); hostPanel.style.display = "none"; };
     document.getElementById("hostBtn").onclick = () => { hostPanel.style.display = hostPanel.style.display === "flex" ? "none" : "flex"; };
     [["hpMute", "mute"], ["hpCam", "cam"], ["hpShare", "share"], ["hpChat", "chat"]].forEach(([btnId, key]) => {
       document.getElementById(btnId).onclick = () => {
@@ -1013,6 +1087,13 @@ wss.on("connection", (ws) => {
       if (!["mute", "cam", "share", "chat"].includes(msg.key)) return;
       roomLocks[ws.room][msg.key] = !!msg.on;
       for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
+    }
+
+    if (msg.type === "hostsanta" && ws.room && ws.isHost) {
+      const pool = roomMembers(ws.room).filter((p) => !p.chatOnly);
+      if (!pool.length) return;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      for (const p of roomMembers(ws.room)) send(p, { type: "santa", name: pick.name });
     }
 
     if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
