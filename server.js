@@ -1,4 +1,4 @@
-// ===== Friends Call: full server.js =====
+// ===== START OF BOX 1: paste this over your whole old file =====
 const express = require("express");
 const http = require("http");
 const fs = require("fs");
@@ -10,7 +10,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <​title>Friends Call<​/title>
+  <title>Friends Call</title>
   <style>
     :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
@@ -24,7 +24,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     body.light #join > .box { background: rgba(255, 255, 255, 0.78); color: #14161f; }
     #join h1 { margin: 0; text-shadow: 0 0 14px rgba(255,255,255,.5); }
     body.light #join h1 { text-shadow: none; }
-    #join input[type=text], #join input:not([type]), #join input[type=password], #join select, #join .btn { font-size: 18px; padding: 12px 18px; border-radius: 10px; border: none; width: 270px; }
+    #join input[type=text], #join input:not([type]), #join select, #join .btn { font-size: 18px; padding: 12px 18px; border-radius: 10px; border: none; width: 270px; }
     #join .btn { background: #c8283c; color: #fff; cursor: pointer; }
     #join .btn:hover { background: #e03348; }
     #join .btn.alt { background: #3b5bdb; }
@@ -61,19 +61,19 @@ const PAGE = String.raw`<!DOCTYPE html>
     #call { display: none; height: 100%; }
     #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
-    .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; min-height: 200px; border: 3px solid transparent; transition: box-shadow .12s, border-color .12s; }
-    .tile.speaking { border-color: #3bff6a; box-shadow: 0 0 16px 3px rgba(59, 255, 106, .75); }
+    .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; min-height: 200px; }
     .tile video { width: 100%; height: 100%; object-fit: cover; }
     .tile.mirror video { transform: scaleX(-1); }
     .tile .avatar { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #1c1f2e; }
     .tile.camoff .avatar { display: flex; }
     .avatar div { width: 96px; height: 96px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: bold; color: #fff; }
     .tile span.label { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; padding: 2px 8px; border-radius: 6px; font-size: 14px; z-index: 2; }
-    .statusIcons { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; z-index: 2; }
-    .statusIcons span { display: none; background: rgba(0,0,0,.6); color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 15px; }
-    .tile.speaking .statusIcons .spk { display: inline-block; }
-    .tile.ismuted .statusIcons .mutedIcon { display: inline-block; background: rgba(217, 67, 90, .9); }
-    .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
+    .tile .micIcon { position: absolute; right: 8px; bottom: 8px; z-index: 2; font-size: 16px; background: rgba(0,0,0,.6); border-radius: 6px; padding: 2px 6px; display: none; }
+    .tile.muted .micIcon { display: block; }
+    .tile.speaking { outline: 3px solid #3bff6a; box-shadow: 0 0 16px #3bff6a; }
+    .thumbWrap { position: relative; width: 64px; height: 48px; }
+    .thumb { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; cursor: pointer; }
+    #bgPanel .thumbX { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: #d9435a; color: #fff; font-size: 11px; line-height: 1; }    .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
     .tile.leaving .leavingBadge { display: block; }
     .tile.leaving video { opacity: .55; }
     .float { position: absolute; bottom: 40px; font-size: 44px; pointer-events: none; animation: floatUp 2.4s ease-out forwards; z-index: 10; }
@@ -109,26 +109,18 @@ const PAGE = String.raw`<!DOCTYPE html>
     .toast b { display: block; font-size: 13px; margin-bottom: 2px; }
     @keyframes toastIn { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
     @keyframes toastOut { to { opacity: 0; transform: translateY(-10px); } }
-    #bgPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 240px; max-width: 300px; }
-    #bgPanel button, #bgPanel label.upl { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; text-align: center; }
-    #bgGallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 200px; overflow-y: auto; }
-    #bgGallery .thumb { position: relative; height: 56px; border-radius: 8px; background-size: cover; background-position: center; cursor: pointer; border: 2px solid transparent; }
-    #bgGallery .thumb.sel { border-color: #3bff6a; }
-    #bgGallery .thumb .del { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border: none; border-radius: 50%; background: #d9435a; color: #fff; font-size: 12px; line-height: 1; cursor: pointer; }
-    #bgNote { font-size: 12px; opacity: .8; }
-    .hostBar { position: absolute; top: 8px; right: 8px; display: none; gap: 4px; z-index: 6; flex-wrap: wrap; justify-content: flex-end; max-width: 90%; }
+    #bgPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; max-width: 300px; }
+    #bgPanel button, #bgPanel label { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; text-align: center; }
+    .hostBar { position: absolute; top: 8px; right: 8px; display: none; gap: 4px; z-index: 6; }
     .hostBar button { font-size: 12px; padding: 4px 7px; border: none; border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; }
     .hostBar button.on { background: #d9435a; }
-    .hostBar button.modBtn { background: #3b5bdb; }
-    .modBadge { display: none; position: absolute; top: 8px; left: 8px; background: rgba(59, 91, 219, .92); color: #fff; padding: 2px 8px; border-radius: 8px; font-size: 12px; font-weight: bold; z-index: 3; }
-    .tile.ismod .modBadge { display: block; }
     body.isHost .hostBar { display: flex; }
-    body:not(.isOwner) .hostBar .ownerOnly { display: none; }
+    body:not(.isFullHost) .hostBar button[data-action="ban"] { display: none; }
     #hostPanel { display: none; position: absolute; bottom: 62px; right: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 240px; max-height: 70vh; overflow-y: auto; }
     #hostPanel button { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #hostPanel button.on { background: #d9435a; color: #fff; }
     #hostPanel .sectionTitle { font-size: 13px; font-weight: bold; margin-top: 4px; }
-    body:not(.isOwner) #hostPanel .ownerOnly { display: none; }
+    body:not(.isFullHost) .hunterOnly { display: none; }
     #callSnow { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
     #callLights { position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 5; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none; }
     #callLights::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #0b3d1e; }
@@ -151,7 +143,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
-  </style><body>
+  </style>
+</head><body>
 
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
@@ -177,7 +170,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       <h1>Friends Call</h1>
       <input id="name" placeholder="Your name" autofocus>
       <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
-      <input id="modPw" type="password" placeholder="Mod password" style="display:none">
+      <input id="modCode" placeholder="Your mod code" style="display:none">
       <label class="remember"><input type="checkbox" id="remember"> Remember me</label>
       <select id="room">
         <option value="room1">Room 1</option>
@@ -206,9 +199,8 @@ const PAGE = String.raw`<!DOCTYPE html>
         <div id="bgPanel">
           <button id="bgNone">No background</button>
           <button id="bgBlur">Blur background</button>
-          <label class="upl">Add a picture<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
-          <div id="bgGallery"></div>
-          <div id="bgNote">Your pictures are saved in this browser (up to 8).</div>
+          <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
+          <div id="bgGallery" style="display:flex;flex-wrap:wrap;gap:8px;max-height:180px;overflow-y:auto;padding-top:6px"></div>
         </div>
         <div id="hostPanel">
           <button class="xBtn" id="hostClose" title="Close host controls">X</button>
@@ -219,11 +211,13 @@ const PAGE = String.raw`<!DOCTYPE html>
           <button id="hpSanta">Pick a secret Santa</button>
           <button id="hpAnnounce">Send an announcement</button>
           <button id="hpPoll">Start a poll</button>
-          <button id="hpRoomCode" class="ownerOnly">Change Room 3 password</button>
-          <div class="sectionTitle ownerOnly">Banned people</div>
-          <div id="bannedList" class="ownerOnly"></div>
-          <div class="sectionTitle ownerOnly">Ban log</div>
-          <div id="banLogList" class="ownerOnly"></div>
+          <button class="hunterOnly" id="hpMod">Mod person</button>
+          <button class="hunterOnly" id="hpUnmod">Unmod person</button>
+          <button class="hunterOnly" id="hpRoomCode">Change Room 3 password</button>
+          <div class="sectionTitle hunterOnly">Banned people</div>
+          <div class="hunterOnly" id="bannedList"></div>
+          <div class="sectionTitle hunterOnly">Ban log</div>
+          <div class="hunterOnly" id="banLogList"></div>
         </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
@@ -237,7 +231,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><​span class="titleText" id="chatTitleText">Chat<​/span></div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
       <div id="messages"></div>
       <div id="typing"></div>
       <form id="chatForm">
@@ -247,14 +241,13 @@ const PAGE = String.raw`<!DOCTYPE html>
       </form>
     </div>
   </div>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
-  <script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>  <script>
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
     const nameInput = document.getElementById("name");
     const hunterCodeInput = document.getElementById("hunterCode");
-    const modPwInput = document.getElementById("modPw");
+    const modCodeInput = document.getElementById("modCode");
     const rememberBox = document.getElementById("remember");
     const videos = document.getElementById("videos");
     const chatPanel = document.getElementById("chat");
@@ -300,15 +293,32 @@ const PAGE = String.raw`<!DOCTYPE html>
       else { localStorage.removeItem("savedName"); localStorage.removeItem("hunterToken"); localStorage.removeItem("modToken"); }
     }
 
+    // the Hunter code box shows for the name Hunter; the mod code box shows when the server says this name is modded
+    let nameIsModded = false;
     function updateHunterBox() {
       const isH = nameInput.value.trim() === "Hunter";
       const haveToken = !!localStorage.getItem("hunterToken");
       hunterCodeInput.style.display = (isH && !haveToken) ? "block" : "none";
     }
-    nameInput.addEventListener("input", updateHunterBox);
+    function updateModBox() {
+      const haveToken = !!localStorage.getItem("modToken");
+      modCodeInput.style.display = (nameIsModded && !haveToken) ? "block" : "none";
+    }
+    nameInput.addEventListener("input", () => { updateHunterBox(); checkModName(); });
     updateHunterBox();
     hunterCodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
-    modPwInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
+    modCodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
+
+    // ask the server (over the small watcher connection) whether the typed name is a modded name
+    let modCheckTimer = null;
+    function checkModName() {
+      clearTimeout(modCheckTimer);
+      modCheckTimer = setTimeout(() => {
+        const n = nameInput.value.trim();
+        if (window.__peek && window.__peek.readyState === 1 && n) window.__peek.send(JSON.stringify({ type: "checkmod", name: n }));
+        else { nameIsModded = false; updateModBox(); }
+      }, 300);
+    }
 
     (function decorate() {
       const lights = document.getElementById("lights");
@@ -409,12 +419,12 @@ const PAGE = String.raw`<!DOCTYPE html>
 
     const peers = {};
     let ws, rawStream, localStream, myId, myName = "", screenStream = null, chatOnlyMode = false;
-    let isHost = false, isOwner = false;
+    let isHost = false, isFullHost = false;
     let hostForced = { mute: false, cam: false, share: false, chat: false };
     let roomLocks = { mute: false, cam: false, share: false, chat: false };
     let mirrorOn = true;
-    const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };</head>
-//
+    const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
     let audioCtx = null;
     function tone(freqs, vol) {
       try {
@@ -463,90 +473,20 @@ const PAGE = String.raw`<!DOCTYPE html>
       f.style.left = 15 + Math.random() * 65 + "%";
       tile.appendChild(f);
       setTimeout(() => f.remove(), 2500);
-    }
-
-    // ---- speaking detector: watches the volume of an audio stream and lights up the tile ----
-    const speakers = {};
-    function watchSpeaking(id, stream, isMine) {
-      stopWatching(id);
-      if (!stream || !stream.getAudioTracks().length) return;
-      try {
-        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-        const src = audioCtx.createMediaStreamSource(new MediaStream([stream.getAudioTracks()[0]]));
-        const an = audioCtx.createAnalyser();
-        an.fftSize = 512;
-        src.connect(an);
-        const data = new Uint8Array(an.frequencyBinCount);
-        let lastLoud = 0;
-        const timer = setInterval(() => {
-          const tile = document.getElementById("tile-" + id);
-          if (!tile) return;
-          an.getByteTimeDomainData(data);
-          let peak = 0;
-          for (let i = 0; i < data.length; i++) { const v = Math.abs(data[i] - 128); if (v > peak) peak = v; }
-          const track = stream.getAudioTracks()[0];
-          const live = track && track.enabled && !(isMine && tile.classList.contains("ismuted"));
-          if (live && peak > 14) lastLoud = Date.now();
-          tile.classList.toggle("speaking", live && Date.now() - lastLoud < 400);
-        }, 120);
-        speakers[id] = { timer, src };
-      } catch (e) {}
-    }
-    function stopWatching(id) {
-      const s = speakers[id];
-      if (s) { clearInterval(s.timer); try { s.src.disconnect(); } catch (e) {} delete speakers[id]; }
-    }
-
-    // ---- muted icon state for each tile ----
-    const muteState = {};
-    function setMutedIcon(id, muted) {
-      muteState[id] = !!muted;
-      const tile = document.getElementById("tile-" + id);
-      if (tile) {
-        tile.classList.toggle("ismuted", !!muted);
-        if (muted) tile.classList.remove("speaking");
-      }
-    }
-    function tellMuteState(muted) {
-      setMutedIcon("me", muted);
-      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "mutestate", muted: !!muted }));
-    }
-
-    // ---- mod badges ----
-    const modState = {};
-    function setModBadge(id, on) {
-      modState[id] = !!on;
-      const tile = document.getElementById("tile-" + id);
-      if (tile) tile.classList.toggle("ismod", !!on);
-    }
-
-    function askModPassword(targetId, targetName) {
-      const pw = prompt("Ask " + targetName + " to type the password they want, then tell them to remember it.\n\nType the password here (at least 3 characters):");
-      if (pw && pw.trim().length >= 3) ws.send(JSON.stringify({ type: "hostmod", target: targetId, password: pw.trim() }));
-      else if (pw !== null) showToast("Mod", "The password needs at least 3 characters.");
-    }
-
-    function addHostBar(tile, id) {
+    }    function addHostBar(tile, id) {
       if (id === "me" || tile.querySelector(".hostBar")) return;
       const bar = document.createElement("div");
       bar.className = "hostBar";
-      const defs = [["mute", "Mute", false], ["cam", "Cam off", false], ["share", "No share", false], ["chat", "No chat", false], ["kick", "Kick", false], ["ban", "Ban", true], ["mod", "Mod", true]];
-      defs.forEach(([action, label, ownerOnly]) => {
+      const defs = [["mute", "Mute"], ["cam", "Cam off"], ["share", "No share"], ["chat", "No chat"], ["kick", "Kick"], ["ban", "Ban"]];
+      defs.forEach(([action, label]) => {
         const b = document.createElement("button");
         b.textContent = label;
         b.dataset.action = action;
-        if (ownerOnly) b.classList.add("ownerOnly");
-        if (action === "mod") b.classList.add("modBtn");
         b.onclick = () => {
-          const name = (tile.querySelector(".label").textContent || "").replace(/^\S+\s/, "");
           if (action === "kick") {
             if (confirm("Kick this person?")) ws.send(JSON.stringify({ type: "hostkick", target: id }));
           } else if (action === "ban") {
             if (confirm("Ban this person's device until you unban it?")) ws.send(JSON.stringify({ type: "hostban", target: id }));
-          } else if (action === "mod") {
-            if (modState[id]) {
-              if (confirm("Remove mod from " + name + "?")) ws.send(JSON.stringify({ type: "hostunmod", target: id }));
-            } else askModPassword(id, name);
           } else {
             const on = !b.classList.contains("on");
             b.classList.toggle("on", on);
@@ -559,13 +499,14 @@ const PAGE = String.raw`<!DOCTYPE html>
     }
 
     const camOffState = {};
+    const micMutedState = {};
     function addTile(id, name, stream, muted, camOff) {
       let tile = document.getElementById("tile-" + id);
       if (!tile) {
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><​span class='modBadge'>MOD<​/span><​span class='leavingBadge'>Leaving...<​/span><​span class='label'><​/span><div class='statusIcons'><​span class='spk'>\u{1F50A}<​/span><​span class='mutedIcon'>\u{1F507}<​/span></div>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
         videos.appendChild(tile);
       }
       addHostBar(tile, id);
@@ -579,23 +520,15 @@ const PAGE = String.raw`<!DOCTYPE html>
       letter.style.background = colorFor(baseName);
       if (camOff !== undefined) camOffState[id] = camOff;
       tile.classList.toggle("camoff", !!camOffState[id]);
-      tile.classList.toggle("ismuted", !!muteState[id]);
-      tile.classList.toggle("ismod", !!modState[id]);
+      tile.classList.toggle("muted", !!micMutedState[id]);
       if (id === "me") tile.classList.toggle("mirror", mirrorOn && !screenStream);
-      // start watching this person's volume (only once per stream)
-      if (stream && (!speakers[id] || speakers[id].streamId !== stream.id)) {
-        watchSpeaking(id, stream, id === "me");
-        if (speakers[id]) speakers[id].streamId = stream.id;
-      }
     }
 
     function removeTile(id) {
       const t = document.getElementById("tile-" + id);
       if (t) t.remove();
       delete camOffState[id];
-      delete muteState[id];
-      delete modState[id];
-      stopWatching(id);
+      delete micMutedState[id];
       if (peers[id]) { peers[id].close(); delete peers[id]; }
     }
 
@@ -626,57 +559,52 @@ const PAGE = String.raw`<!DOCTYPE html>
       return pc;
     }
 
-    // ---- backgrounds: blur, or a picture from your saved gallery (kept in this browser, up to 8) ----
-    const MAX_BG = 8;
+    // ---- speaking meter: measures YOUR microphone and tells everyone when you start or stop talking ----
+    let meterCtx = null, meterTimer = null, iAmSpeaking = false;
+    function startSpeakingMeter() {
+      try {
+        meterCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = meterCtx.createMediaStreamSource(new MediaStream([rawStream.getAudioTracks()[0]]));
+        const analyser = meterCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+        let quietFor = 0;
+        meterTimer = setInterval(() => {
+          const track = rawStream.getAudioTracks()[0];
+          let loud = false;
+          if (track && track.enabled) {
+            analyser.getByteTimeDomainData(data);
+            let peak = 0;
+            for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i] - 128));
+            loud = peak > 14;
+          }
+          if (loud) quietFor = 0; else quietFor += 100;
+          const nowSpeaking = loud || (iAmSpeaking && quietFor < 400);
+          if (nowSpeaking !== iAmSpeaking) {
+            iAmSpeaking = nowSpeaking;
+            const t = document.getElementById("tile-me");
+            if (t) t.classList.toggle("speaking", iAmSpeaking);
+            if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "speaking", on: iAmSpeaking }));
+          }
+        }, 100);
+      } catch (e) {}
+    }
+    function sendMicState() {
+      const t = rawStream && rawStream.getAudioTracks()[0];
+      if (!t) return;
+      micMutedState.me = !t.enabled;
+      const tile = document.getElementById("tile-me");
+      if (tile) tile.classList.toggle("muted", !t.enabled);
+      if (!t.enabled && iAmSpeaking) {
+        iAmSpeaking = false;
+        if (tile) tile.classList.remove("speaking");
+        ws.send(JSON.stringify({ type: "speaking", on: false }));
+      }
+      ws.send(JSON.stringify({ type: "micstate", off: !t.enabled }));
+    }
+
     let bgMode = "none", bgImage = null, segmenter = null, bgCanvas = null, bgCtx = null, bgVideo = null, bgRunning = false, bgOutStream = null;
-    let selectedBg = null;
-    function loadGallery() {
-      try { const g = JSON.parse(localStorage.getItem("bgGallery") || "[]"); return Array.isArray(g) ? g : []; } catch (e) { return []; }
-    }
-    function saveGallery(list) {
-      try { localStorage.setItem("bgGallery", JSON.stringify(list)); return true; } catch (e) { return false; }
-    }
-    function shrinkImage(file, cb) {
-      const img = new Image();
-      img.onload = () => {
-        const max = 800;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const c = document.createElement("canvas");
-        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        cb(c.toDataURL("image/jpeg", 0.8));
-        URL.revokeObjectURL(img.src);
-      };
-      img.onerror = () => cb(null);
-      img.src = URL.createObjectURL(file);
-    }
-    function renderGallery() {
-      const box = document.getElementById("bgGallery");
-      box.innerHTML = "";
-      loadGallery().forEach((item) => {
-        const th = document.createElement("div");
-        th.className = "thumb" + (selectedBg === item.id ? " sel" : "");
-        th.style.backgroundImage = "url(" + item.data + ")";
-        th.onclick = () => useGalleryImage(item);
-        const del = document.createElement("button");
-        del.className = "del";
-        del.textContent = "x";
-        del.title = "Delete this picture";
-        del.onclick = (ev) => {
-          ev.stopPropagation();
-          saveGallery(loadGallery().filter((g) => g.id !== item.id));
-          if (selectedBg === item.id) { selectedBg = null; if (bgMode === "image") startBackground("none"); }
-          renderGallery();
-        };
-        th.appendChild(del);
-        box.appendChild(th);
-      });
-    }
-    function useGalleryImage(item) {
-      const img = new Image();
-      img.onload = () => { bgImage = img; selectedBg = item.id; startBackground("image"); renderGallery(); bgPanel.style.display = "none"; };
-      img.src = item.data;
-    }
     function setOutgoingVideo(track) {
       Object.values(peers).forEach((pc) => {
         const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
@@ -685,15 +613,12 @@ const PAGE = String.raw`<!DOCTYPE html>
     }
     function currentCameraTrack() {
       return bgOutStream ? bgOutStream.getVideoTracks()[0] : rawStream.getVideoTracks()[0];
-    }PART1-END
-    
+    }
     async function startBackground(mode) {
       bgMode = mode;
       if (mode === "none") {
         bgRunning = false;
         bgOutStream = null;
-        selectedBg = null;
-        renderGallery();
         localStream = new MediaStream([rawStream.getVideoTracks()[0], rawStream.getAudioTracks()[0]]);
         if (!screenStream) setOutgoingVideo(rawStream.getVideoTracks()[0]);
         addTile("me", myName + " (you)", localStream, true);
@@ -712,7 +637,6 @@ const PAGE = String.raw`<!DOCTYPE html>
         bgCanvas.width = 640; bgCanvas.height = 480;
         bgCtx = bgCanvas.getContext("2d");
       }
-      if (mode === "blur") { selectedBg = null; renderGallery(); }
       bgOutStream = bgCanvas.captureStream(24);
       localStream = new MediaStream([bgOutStream.getVideoTracks()[0], rawStream.getAudioTracks()[0]]);
       if (!screenStream) setOutgoingVideo(bgOutStream.getVideoTracks()[0]);
@@ -736,22 +660,98 @@ const PAGE = String.raw`<!DOCTYPE html>
       else { bgCtx.filter = "blur(14px)"; bgCtx.drawImage(results.image, 0, 0, w, h); bgCtx.filter = "none"; }
       bgCtx.restore();
     }
-    document.getElementById("bgBtn").onclick = () => { renderGallery(); bgPanel.style.display = bgPanel.style.display === "flex" ? "none" : "flex"; };
+
+    // ---- saved background gallery: pictures live in THIS browser only (IndexedDB), nobody else can see them ----
+    function openGalleryDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open("friendsCallGallery", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("pics", { keyPath: "id", autoIncrement: true });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function galleryAll() {
+      try {
+        const db = await openGalleryDb();
+        return await new Promise((resolve) => {
+          const r = db.transaction("pics").objectStore("pics").getAll();
+          r.onsuccess = () => resolve(r.result || []);
+          r.onerror = () => resolve([]);
+        });
+      } catch (e) { return []; }
+    }
+    async function galleryAdd(dataUrl) {
+      try {
+        const db = await openGalleryDb();
+        await new Promise((resolve) => {
+          const tx = db.transaction("pics", "readwrite");
+          tx.objectStore("pics").add({ data: dataUrl });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch (e) {}
+    }
+    async function galleryDelete(id) {
+      try {
+        const db = await openGalleryDb();
+        await new Promise((resolve) => {
+          const tx = db.transaction("pics", "readwrite");
+          tx.objectStore("pics").delete(id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch (e) {}
+    }
+    // shrink each upload to 640 by 480 so the gallery stays small
+    function shrinkImage(file) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement("canvas");
+          c.width = 640; c.height = 480;
+          c.getContext("2d").drawImage(img, 0, 0, 640, 480);
+          resolve(c.toDataURL("image/jpeg", 0.8));
+        };
+        img.src = URL.createObjectURL(file);
+      });
+    }
+    async function renderGallery() {
+      const box = document.getElementById("bgGallery");
+      box.innerHTML = "";
+      const pics = await galleryAll();
+      pics.forEach((p) => {
+        const wrap = document.createElement("div");
+        wrap.className = "thumbWrap";
+        const im = document.createElement("img");
+        im.src = p.data;
+        im.className = "thumb";
+        im.onclick = () => {
+          const i = new Image();
+          i.onload = () => { bgImage = i; startBackground("image"); bgPanel.style.display = "none"; };
+          i.src = p.data;
+        };
+        const x = document.createElement("button");
+        x.className = "thumbX";
+        x.textContent = "X";
+        x.onclick = async (ev) => { ev.stopPropagation(); await galleryDelete(p.id); renderGallery(); };
+        wrap.appendChild(im); wrap.appendChild(x);
+        box.appendChild(wrap);
+      });
+    }
+    document.getElementById("bgBtn").onclick = () => {
+      const opening = bgPanel.style.display !== "flex";
+      bgPanel.style.display = opening ? "flex" : "none";
+      if (opening) renderGallery();
+    };
     document.getElementById("bgNone").onclick = () => { startBackground("none"); bgPanel.style.display = "none"; };
     document.getElementById("bgBlur").onclick = () => { startBackground("blur"); bgPanel.style.display = "none"; };
-    document.getElementById("bgFile").onchange = (e) => {
+    document.getElementById("bgFile").onchange = async (e) => {
       const file = e.target.files[0];
       e.target.value = "";
       if (!file) return;
-      const list = loadGallery();
-      if (list.length >= MAX_BG) { showToast("Background", "You already have " + MAX_BG + " pictures. Delete one first."); return; }
-      shrinkImage(file, (data) => {
-        if (!data) { showToast("Background", "That file could not be read as a picture."); return; }
-        const item = { id: String(Date.now()) + Math.random().toString(16).slice(2, 6), data };
-        list.push(item);
-        if (!saveGallery(list)) { showToast("Background", "Your browser has no room left to save it."); return; }
-        useGalleryImage(item);
-      });
+      const small = await shrinkImage(file);
+      await galleryAdd(small);
+      renderGallery();
     };
 
     // mirror button: flips only YOUR own preview, other people still see you the normal way round
@@ -760,9 +760,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       e.target.textContent = mirrorOn ? "Mirror: on" : "Mirror: off";
       const t = document.getElementById("tile-me");
       if (t) t.classList.toggle("mirror", mirrorOn && !screenStream);
-    };
-
-    const msgEls = {};
+    };    const msgEls = {};
     function addMessage(m) {
       const div = document.createElement("div");
       div.className = "msg";
@@ -834,8 +832,8 @@ const PAGE = String.raw`<!DOCTYPE html>
 
     function leaveCall() {
       Object.keys(peers).forEach((id) => { peers[id].close(); delete peers[id]; });
-      Object.keys(speakers).forEach(stopWatching);
       bgRunning = false;
+      clearInterval(meterTimer);
       if (screenStream) screenStream.getTracks().forEach((t) => t.stop());
       if (rawStream) rawStream.getTracks().forEach((t) => t.stop());
       if (ws) { ws.onclose = null; ws.close(); }
@@ -851,7 +849,7 @@ const PAGE = String.raw`<!DOCTYPE html>
           code: codeInput.value.trim(),
           hunterCode: hunterCodeInput.value.trim(),
           hunterToken: localStorage.getItem("hunterToken") || "",
-          modPassword: modPwInput.value,
+          modCode: modCodeInput.value.trim(),
           modToken: localStorage.getItem("modToken") || "",
           deviceId,
           chatOnly: !wantCall
@@ -899,7 +897,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       hostForced[action] = on;
       if (action === "mute" && rawStream) {
         const t = rawStream.getAudioTracks()[0];
-        if (on) { t.enabled = false; document.getElementById("mute").textContent = "Unmute"; tellMuteState(true); showToast("Host", "You were muted by the host."); }
+        if (on) { t.enabled = false; document.getElementById("mute").textContent = "Unmute"; sendMicState(); showToast("Host", "You were muted by the host."); }
         else showToast("Host", "You can unmute yourself again.");
       }
       if (action === "cam" && rawStream) {
@@ -977,16 +975,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         btn.onclick = () => ws.send(JSON.stringify({ type: "pollvote", option: i }));
         opts.appendChild(btn);
       });
-    }
-
-    // turns host powers on or off for this browser (used when you are made a mod or un-modded live)
-    function setHostLook(host, owner) {
-      isHost = host; isOwner = owner;
-      document.body.classList.toggle("isHost", host);
-      document.body.classList.toggle("isOwner", owner);
-    }
-
-    async function onServerMessage(event) {
+    }    async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") { showRoomList(msg.rooms); return; }
@@ -994,8 +983,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "error") {
         errorBox.textContent = msg.message;
         if (msg.clearToken) { localStorage.removeItem("hunterToken"); updateHunterBox(); }
-        if (msg.clearModToken) localStorage.removeItem("modToken");
-        if (msg.needModPw) modPwInput.style.display = "block";
+        if (msg.clearModToken) { localStorage.removeItem("modToken"); updateModBox(); }
+        if (msg.needModCode) { nameIsModded = true; updateModBox(); }
         if (rawStream) rawStream.getTracks().forEach((t) => t.stop());
         ws.onclose = null; ws.close();
         return;
@@ -1010,22 +999,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "poll") { renderPoll(msg.poll); return; }
       if (msg.type === "hunterToken") { if (rememberBox.checked) localStorage.setItem("hunterToken", msg.token); return; }
       if (msg.type === "modToken") { if (rememberBox.checked) localStorage.setItem("modToken", msg.token); return; }
-
-      if (msg.type === "nowmod") {
-        setHostLook(true, false);
-        if (rememberBox.checked) localStorage.setItem("modToken", msg.token);
-        showToast("Host", "You are now a mod.");
-        return;
-      }
-      if (msg.type === "nowunmod") {
-        setHostLook(false, false);
-        localStorage.removeItem("modToken");
-        hostPanel.style.display = "none";
-        showToast("Host", "You are no longer a mod.");
-        return;
-      }
-
-      if (msg.type === "mutestate") { setMutedIcon(msg.id, msg.muted); return; }
+      if (msg.type === "modcheck") { nameIsModded = !!msg.modded; updateModBox(); return; }
+      if (msg.type === "modnotice") { showToast("Host", msg.text); return; }
 
       if (msg.type === "locks") {
         const before = roomLocks;
@@ -1034,7 +1009,7 @@ const PAGE = String.raw`<!DOCTYPE html>
           if (roomLocks.mute && !before.mute && rawStream) {
             rawStream.getAudioTracks()[0].enabled = false;
             document.getElementById("mute").textContent = "Unmute";
-            tellMuteState(true);
+            sendMicState();
             showToast("Host", "Everyone was muted by the host.");
           }
           if (roomLocks.cam && !before.cam && rawStream) {
@@ -1058,7 +1033,10 @@ const PAGE = String.raw`<!DOCTYPE html>
 
       if (msg.type === "joined") {
         myId = msg.id;
-        setHostLook(!!msg.host, !!msg.owner);
+        isHost = !!msg.host;
+        isFullHost = !!msg.fullHost;
+        if (isHost) document.body.classList.add("isHost");
+        if (isFullHost) document.body.classList.add("isFullHost");
         roomLocks = msg.locks || roomLocks;
         document.getElementById("join").style.display = "none";
         document.getElementById("call").style.display = "flex";
@@ -1080,14 +1058,17 @@ const PAGE = String.raw`<!DOCTYPE html>
           rawStream.getAudioTracks()[0].enabled = false;
           document.getElementById("cam").textContent = "Camera on";
           document.getElementById("mute").textContent = "Unmute";
-          setMutedIcon("me", true);
+          micMutedState.me = true;
           addTile("me", myName + " (you)", localStream, true, true);
           ws.send(JSON.stringify({ type: "camstate", off: true }));
-          ws.send(JSON.stringify({ type: "mutestate", muted: true }));
+          ws.send(JSON.stringify({ type: "micstate", off: true }));
+          startSpeakingMeter();
         }
         (msg.history || []).forEach(addMessage);
         if (!chatOnlyMode) {
           for (const p of msg.peers) {
+            if (p.camOff !== undefined) camOffState[p.id] = p.camOff;
+            micMutedState[p.id] = p.micOff !== false;
             const pc = makePeer(p.id, p.name);
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
@@ -1116,6 +1097,20 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (tile) tile.classList.toggle("camoff", !!msg.off);
       }
 
+      if (msg.type === "micstate") {
+        const tile = document.getElementById("tile-" + msg.id);
+        micMutedState[msg.id] = !!msg.off;
+        if (tile) {
+          tile.classList.toggle("muted", !!msg.off);
+          if (msg.off) tile.classList.remove("speaking");
+        }
+      }
+
+      if (msg.type === "speaking") {
+        const tile = document.getElementById("tile-" + msg.id);
+        if (tile) tile.classList.toggle("speaking", !!msg.on);
+      }
+
       if (msg.type === "peerjoined") joinSound();
 
       if (msg.type === "react") floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
@@ -1127,8 +1122,6 @@ const PAGE = String.raw`<!DOCTYPE html>
         await pc.setLocalDescription(answer);
         ws.send(JSON.stringify({ type: "answer", to: msg.from, answer }));
         if (screenStream) setOutgoingVideo(screenStream.getVideoTracks()[0]);
-        // a new person joined: tell them whether I am muted so my icon is right on their screen
-        ws.send(JSON.stringify({ type: "mutestate", muted: !rawStream.getAudioTracks()[0].enabled }));
       }
       if (msg.type === "answer" && peers[msg.from]) {
         await peers[msg.from].setRemoteDescription(msg.answer);
@@ -1137,10 +1130,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "ice" && peers[msg.from]) {
         try { await peers[msg.from].addIceCandidate(msg.candidate); } catch {}
       }
-      if (msg.type === "left") { removeTile(msg.id); leaveSound(); }
-    }
-
-    EMOJIS.forEach((em) => {
+          EMOJIS.forEach((em) => {
       const b = document.createElement("button");
       b.textContent = em;
       b.onclick = () => { ws.send(JSON.stringify({ type: "react", emoji: em })); picker.style.display = "none"; };
@@ -1158,7 +1148,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (!t.enabled && !isHost && (hostForced.mute || roomLocks.mute)) { showToast("Host", "The host has muted you."); return; }
       t.enabled = !t.enabled;
       e.target.textContent = t.enabled ? "Mute" : "Unmute";
-      tellMuteState(!t.enabled);
+      sendMicState();
     };
     document.getElementById("cam").onclick = (e) => {
       const t = rawStream.getVideoTracks()[0];
@@ -1197,6 +1187,17 @@ const PAGE = String.raw`<!DOCTYPE html>
     document.getElementById("hpRoomCode").onclick = () => {
       const c = prompt("New Room 3 password (letters or numbers):");
       if (c && c.trim()) { ws.send(JSON.stringify({ type: "hostroomcode", code: c.trim() })); showToast("Host", "Room 3 password changed."); }
+    };
+    // Mod person: type the name; that person must then set their own code the next time they join with it
+    document.getElementById("hpMod").onclick = () => {
+      const n = prompt("What name do you want to mod?");
+      if (n && n.trim()) ws.send(JSON.stringify({ type: "hostmod", name: n.trim() }));
+      hostPanel.style.display = "none";
+    };
+    document.getElementById("hpUnmod").onclick = () => {
+      const n = prompt("What name do you want to unmod?");
+      if (n && n.trim()) ws.send(JSON.stringify({ type: "hostunmod", name: n.trim() }));
+      hostPanel.style.display = "none";
     };
     document.getElementById("hostBtn").onclick = () => { hostPanel.style.display = hostPanel.style.display === "flex" ? "none" : "flex"; };
     [["hpMute", "mute"], ["hpCam", "cam"], ["hpShare", "share"], ["hpChat", "chat"]].forEach(([btnId, key]) => {
@@ -1247,12 +1248,433 @@ const PAGE = String.raw`<!DOCTYPE html>
     (function watchRooms() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const peek = new WebSocket(proto + "://" + location.host);
-      peek.onopen = () => peek.send(JSON.stringify({ type: "watchrooms" }));
-      peek.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "rooms") showRoomList(m.rooms); };
+      peek.onopen = () => { peek.send(JSON.stringify({ type: "watchrooms" })); checkModName(); };
+      peek.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === "rooms") showRoomList(m.rooms);
+        if (m.type === "modcheck") { nameIsModded = !!m.modded; updateModBox(); }
+      };
       window.__peek = peek;
     })();
   </script>
 </body>
 </html>`;
 
-// ===== PART 5 (the server half) goes right under this line =====
+// ===== END OF BOX 1: now paste Box 2 directly below this line ===== (msg.type === "left") { removeTile(msg.id); leaveSound(); }
+    }const app = express();
+app.get("/", (req, res) => res.type("html").send(PAGE));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
+
+const HUNTER_CODE = "120113";
+const VALID_ROOMS = ["room1", "room2", "room3"];
+const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
+const MAX_HISTORY = 40;
+
+// ---- saved data (survives restarts as long as your host keeps files) ----
+// mods: [{ name, code, tokens: [] }]  code is empty until that person sets it on their first join
+const DATA_FILE = "data.json";
+let saved = { room3Code: "1201", banned: [], banLog: [], hunterTokens: [], mods: [] };
+try { saved = Object.assign(saved, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
+if (!Array.isArray(saved.mods)) saved.mods = [];
+function saveData() {
+  try { fs.writeFileSync(DATA_FILE, JSON.stringify(saved)); } catch (e) { console.log("Could not save data.json"); }
+}
+function findMod(name) {
+  const n = String(name || "").trim().toLowerCase();
+  return saved.mods.find((m) => m.name.toLowerCase() === n) || null;
+}
+
+const rooms = {};
+const history = { room1: [], room2: [], room3: [] };
+const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
+const newLocks = () => ({ mute: false, cam: false, share: false, chat: false });
+const roomLocks = { room1: newLocks(), room2: newLocks(), room3: newLocks() };
+const roomStart = { room1: null, room2: null, room3: null };
+const polls = { room1: null, room2: null, room3: null };
+const watchers = new Set();
+let nextId = 1;
+let nextMsgId = 1;
+
+function send(ws, obj) {
+  if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+function roomMembers(room) {
+  return rooms[room] ? [...rooms[room].values()] : [];
+}
+
+function roomSummary() {
+  const out = {};
+  VALID_ROOMS.forEach((r) => {
+    out[r] = roomMembers(r).filter((p) => !p.chatOnly).map((p) => p.name);
+  });
+  return out;
+}
+
+function broadcastRooms() {
+  const summary = roomSummary();
+  watchers.forEach((w) => send(w, { type: "rooms", rooms: summary }));
+}
+
+function broadcastTyping(room) {
+  roomMembers(room).forEach((p) => {
+    const others = [...typers[room].entries()].filter(([id]) => id !== p.id).map(([, n]) => n);
+    send(p, { type: "typing", names: others });
+  });
+}
+
+function pollFor(room, ws) {
+  const p = polls[room];
+  if (!p) return null;
+  const counts = p.options.map(() => 0);
+  p.votes.forEach((opt) => { counts[opt]++; });
+  return { question: p.question, options: p.options, counts, myVote: p.votes.has(ws.id) ? p.votes.get(ws.id) : null };
+}
+function broadcastPoll(room) {
+  roomMembers(room).forEach((p) => send(p, { type: "poll", poll: pollFor(room, p) }));
+}
+
+// only the full host (Hunter) sees the ban lists
+function sendBansToHosts(room) {
+  roomMembers(room).filter((p) => p.isFullHost).forEach((h) => {
+    send(h, { type: "bans", banned: saved.banned, log: saved.banLog.slice(-30) });
+  });
+}
+
+function removeFromRoom(ws) {
+  watchers.delete(ws);
+  if (ws.room && rooms[ws.room] && rooms[ws.room].has(ws.id)) {
+    const room = ws.room;
+    rooms[room].delete(ws.id);
+    typers[room].delete(ws.id);
+    if (polls[room]) { polls[room].votes.delete(ws.id); broadcastPoll(room); }
+    for (const p of rooms[room].values()) {
+      if (!ws.chatOnly) send(p, { type: "left", id: ws.id });
+    }
+    if (ws.isHost && !roomMembers(room).some((p) => p.isHost)) {
+      roomLocks[room] = newLocks();
+      for (const p of roomMembers(room)) send(p, { type: "locks", locks: roomLocks[room] });
+    }
+    // when the room empties, the meeting is over: reset the timer and the poll
+    if (roomMembers(room).length === 0) { roomStart[room] = null; polls[room] = null; }
+    broadcastTyping(room);
+    broadcastRooms();
+  }
+}wss.on("connection", (ws) => {
+  ws.id = String(nextId++);
+  ws.room = null;
+  ws.chatOnly = false;
+  ws.isHost = false;
+  ws.isFullHost = false;
+  ws.deviceId = "";
+  ws.camOff = true;
+  ws.micOff = true;
+  ws.forced = { mute: false, cam: false, share: false, chat: false };
+  ws.isAlive = true;
+  ws.on("pong", () => { ws.isAlive = true; });
+
+  ws.on("message", (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+
+    if (msg.type === "watchrooms") {
+      watchers.add(ws);
+      send(ws, { type: "rooms", rooms: roomSummary() });
+      return;
+    }
+
+    // the join screen asks whether a typed name is modded, so it can show the code box
+    if (msg.type === "checkmod") {
+      send(ws, { type: "modcheck", modded: !!findMod(String(msg.name || "").slice(0, 30)) });
+      return;
+    }
+
+    if (msg.type === "join") {
+      if (ws.room) return;
+      if (!VALID_ROOMS.includes(msg.room)) return;
+      const deviceId = String(msg.deviceId || "").slice(0, 80);
+      if (deviceId && saved.banned.some((b) => b.deviceId === deviceId)) {
+        send(ws, { type: "error", message: "You have been banned from Friends Call." });
+        return;
+      }
+      if (msg.room === "room3" && msg.code !== saved.room3Code) {
+        send(ws, { type: "error", message: "Wrong code for Room 3." });
+        return;
+      }
+      const joinName = String(msg.name || "Guest").slice(0, 30);
+      let newToken = null;
+      let newModToken = null;
+      let isFullHost = false;
+      let isMod = false;
+
+      if (joinName.trim() === "Hunter") {
+        const tokenOk = typeof msg.hunterToken === "string" && msg.hunterToken && saved.hunterTokens.includes(msg.hunterToken);
+        const codeOk = msg.hunterCode === HUNTER_CODE;
+        if (!tokenOk && !codeOk) {
+          send(ws, { type: "error", message: "Wrong code for the name Hunter.", clearToken: !!msg.hunterToken });
+          return;
+        }
+        if (codeOk && !tokenOk) {
+          newToken = crypto.randomBytes(24).toString("hex");
+          saved.hunterTokens.push(newToken);
+          if (saved.hunterTokens.length > 20) saved.hunterTokens.shift();
+          saveData();
+        }
+        isFullHost = true;
+      } else {
+        // a modded name is locked: the person sets their own code the first time, then needs it (or a saved token) every time
+        const mod = findMod(joinName);
+        if (mod) {
+          const tokenOk = typeof msg.modToken === "string" && msg.modToken && mod.tokens.includes(msg.modToken);
+          const typed = String(msg.modCode || "").trim().slice(0, 40);
+          if (!mod.code) {
+            if (!typed) {
+              send(ws, { type: "error", message: "You were made a mod. Type the code you want to use for this name, then join again.", needModCode: true });
+              return;
+            }
+            mod.code = typed;
+            newModToken = crypto.randomBytes(24).toString("hex");
+            mod.tokens.push(newModToken);
+            saveData();
+          } else if (!tokenOk) {
+            if (!typed || typed !== mod.code) {
+              send(ws, { type: "error", message: typed ? "Wrong code for this name." : "This name needs its code.", needModCode: true, clearModToken: !!msg.modToken });
+              return;
+            }
+            newModToken = crypto.randomBytes(24).toString("hex");
+            mod.tokens.push(newModToken);
+            if (mod.tokens.length > 10) mod.tokens.shift();
+            saveData();
+          }
+          isMod = true;
+        }
+      }
+
+      ws.room = msg.room;
+      ws.chatOnly = !!msg.chatOnly;
+      ws.name = joinName;
+      ws.deviceId = deviceId;
+      ws.isFullHost = isFullHost;
+      ws.isHost = isFullHost || isMod;
+      rooms[ws.room] = rooms[ws.room] || new Map();
+      const room = rooms[ws.room];
+      if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
+
+      const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff }));
+      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, fullHost: ws.isFullHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
+      room.set(ws.id, ws);
+      if (newToken) send(ws, { type: "hunterToken", token: newToken });
+      if (newModToken) send(ws, { type: "modToken", token: newModToken });
+      if (ws.isFullHost) sendBansToHosts(ws.room);
+
+      if (!ws.chatOnly) {
+        for (const p of room.values()) {
+          if (p.id !== ws.id) send(p, { type: "peerjoined", id: ws.id, name: ws.name });
+        }
+      }
+      broadcastRooms();
+    }
+
+    if (msg.type === "chat" && ws.room) {
+      if (!ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
+      const text = String(msg.text || "").trim().slice(0, 500);
+      let image = null;
+      if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
+      if (!text && !image) return;
+      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [] };
+      history[ws.room].push(entry);
+      if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
+      typers[ws.room].delete(ws.id);
+      for (const p of roomMembers(ws.room)) send(p, { ...entry, fromId: ws.id });
+      broadcastTyping(ws.room);
+    }
+
+    if (msg.type === "msgreact" && ws.room) {
+      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
+      const entry = history[ws.room].find((m) => m.msgId === msg.msgId);
+      if (!entry) return;
+      let r = entry.reacts.find((x) => x.emoji === msg.emoji);
+      if (!r) { r = { emoji: msg.emoji, count: 0 }; entry.reacts.push(r); }
+      r.count++;
+      for (const p of roomMembers(ws.room)) send(p, { type: "msgreact", msgId: msg.msgId, emoji: msg.emoji, count: r.count });
+    }
+
+    if (msg.type === "typing" && ws.room) {
+      if (msg.on && !ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
+      if (msg.on) typers[ws.room].set(ws.id, ws.name);
+      else typers[ws.room].delete(ws.id);
+      broadcastTyping(ws.room);
+    }
+
+    if (msg.type === "camstate" && ws.room && !ws.chatOnly) {
+      ws.camOff = !!msg.off;
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "camstate", id: ws.id, off: !!msg.off });
+      }
+    }
+
+    // mute icon: everyone is told when you mute or unmute
+    if (msg.type === "micstate" && ws.room && !ws.chatOnly) {
+      ws.micOff = !!msg.off;
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "micstate", id: ws.id, off: !!msg.off });
+      }
+    }
+
+    // speaking glow: everyone is told when you start or stop talking
+    if (msg.type === "speaking" && ws.room && !ws.chatOnly) {
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "speaking", id: ws.id, on: !!msg.on });
+      }
+    }
+
+    if (msg.type === "react" && ws.room && !ws.chatOnly) {
+      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
+      for (const p of roomMembers(ws.room)) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
+    }
+
+    if (msg.type === "pollvote" && ws.room && polls[ws.room]) {
+      const p = polls[ws.room];
+      const opt = Number(msg.option);
+      if (!Number.isInteger(opt) || opt < 0 || opt >= p.options.length) return;
+      p.votes.set(ws.id, opt);
+      broadcastPoll(ws.room);
+    }
+
+    // ---- host powers: Hunter (full host) and mods ----
+    if (msg.type === "hostkick" && ws.room && ws.isHost) {
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id && !target.isFullHost) {
+        send(target, { type: "kicked" });
+        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+      }
+    }
+
+    // ban, unban and the Room 3 password are for Hunter only
+    if (msg.type === "hostban" && ws.room && ws.isFullHost) {
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id) {
+        if (target.deviceId && !saved.banned.some((b) => b.deviceId === target.deviceId)) {
+          saved.banned.push({ deviceId: target.deviceId, name: target.name });
+        }
+        saved.banLog.push({ action: "Banned", name: target.name, at: Date.now() });
+        if (saved.banLog.length > 100) saved.banLog.shift();
+        saveData();
+        send(target, { type: "banned" });
+        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+        VALID_ROOMS.forEach(sendBansToHosts);
+      }
+    }
+
+    if (msg.type === "hostunban" && ws.room && ws.isFullHost) {
+      const idx = saved.banned.findIndex((b) => b.deviceId === msg.deviceId);
+      if (idx !== -1) {
+        const gone = saved.banned.splice(idx, 1)[0];
+        saved.banLog.push({ action: "Unbanned", name: gone.name, at: Date.now() });
+        if (saved.banLog.length > 100) saved.banLog.shift();
+        saveData();
+        VALID_ROOMS.forEach(sendBansToHosts);
+      }
+    }
+
+    if (msg.type === "hostroomcode" && ws.room && ws.isFullHost) {
+      const code = String(msg.code || "").trim().slice(0, 30);
+      if (!code) return;
+      saved.room3Code = code;
+      saveData();
+    }
+
+    // modding and unmodding are for Hunter only
+    if (msg.type === "hostmod" && ws.room && ws.isFullHost) {
+      const name = String(msg.name || "").trim().slice(0, 30);
+      if (!name || name.toLowerCase() === "hunter") return;
+      if (!findMod(name)) {
+        saved.mods.push({ name, code: "", tokens: [] });
+        saveData();
+      }
+      send(ws, { type: "modnotice", text: name + " is now a mod. They will set their own code the next time they join." });
+    }
+
+    if (msg.type === "hostunmod" && ws.room && ws.isFullHost) {
+      const name = String(msg.name || "").trim().toLowerCase();
+      const idx = saved.mods.findIndex((m) => m.name.toLowerCase() === name);
+      if (idx !== -1) {
+        const gone = saved.mods.splice(idx, 1)[0];
+        saveData();
+        // anyone in a room under that name loses host powers on their next join; kick them out now so it takes effect
+        VALID_ROOMS.forEach((r) => roomMembers(r).forEach((p) => {
+          if (p.name && p.name.toLowerCase() === gone.name.toLowerCase() && !p.isFullHost) {
+            send(p, { type: "kicked" });
+            setTimeout(() => { removeFromRoom(p); p.terminate(); }, 300);
+          }
+        }));
+        send(ws, { type: "modnotice", text: gone.name + " is no longer a mod." });
+      } else {
+        send(ws, { type: "modnotice", text: "No mod with that name." });
+      }
+    }
+
+    if (msg.type === "hostforce" && ws.room && ws.isHost) {
+      if (!["mute", "cam", "share", "chat"].includes(msg.action)) return;
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id && !target.isFullHost) {
+        target.forced[msg.action] = !!msg.on;
+        send(target, { type: "force", action: msg.action, on: !!msg.on });
+      }
+    }
+
+    if (msg.type === "hostlock" && ws.room && ws.isHost) {
+      if (!["mute", "cam", "share", "chat"].includes(msg.key)) return;
+      roomLocks[ws.room][msg.key] = !!msg.on;
+      for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
+    }
+
+    if (msg.type === "hostsanta" && ws.room && ws.isHost) {
+      const pool = roomMembers(ws.room).filter((p) => !p.chatOnly);
+      if (!pool.length) return;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      for (const p of roomMembers(ws.room)) send(p, { type: "santa", name: pick.name });
+    }
+
+    if (msg.type === "hostannounce" && ws.room && ws.isHost) {
+      const text = String(msg.text || "").trim().slice(0, 200);
+      if (!text) return;
+      for (const p of roomMembers(ws.room)) send(p, { type: "announce", text });
+    }
+
+    if (msg.type === "hostpoll" && ws.room && ws.isHost) {
+      const question = String(msg.question || "").trim().slice(0, 120);
+      const options = Array.isArray(msg.options) ? msg.options.map((o) => String(o).trim().slice(0, 40)).filter(Boolean).slice(0, 6) : [];
+      if (!question || options.length < 2) return;
+      polls[ws.room] = { question, options, votes: new Map() };
+      broadcastPoll(ws.room);
+    }
+
+    if (msg.type === "hostpollclose" && ws.room && ws.isHost) {
+      polls[ws.room] = null;
+      broadcastPoll(ws.room);
+    }
+
+    if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
+      const target = rooms[ws.room] && rooms[ws.room].get(msg.to);
+      if (target) send(target, { ...msg, from: ws.id, name: ws.name });
+    }
+  });
+
+  ws.on("close", () => removeFromRoom(ws));
+  ws.on("error", () => removeFromRoom(ws));
+});
+
+setInterval(() => {
+  wss.clients.forEach((ws) => {
+    if (!ws.isAlive) { removeFromRoom(ws); return ws.terminate(); }
+    ws.isAlive = false;
+    ws.ping();
+  });
+}, 30000);
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => console.log("Running on port " + PORT));
+// ===== FILE END =====
