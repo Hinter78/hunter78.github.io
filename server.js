@@ -73,7 +73,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     .tile.speaking { outline: 3px solid #3bff6a; box-shadow: 0 0 16px #3bff6a; }
     .thumbWrap { position: relative; width: 64px; height: 48px; }
     .thumb { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; cursor: pointer; }
-    #bgPanel .thumbX { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: #d9435a; color: #fff; font-size: 11px; line-height: 1; }    .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
+    #bgPanel .thumbX { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: #d9435a; color: #fff; font-size: 11px; line-height: 1; }
+        .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
     .tile.leaving .leavingBadge { display: block; }
     .tile.leaving video { opacity: .55; }
     .float { position: absolute; bottom: 40px; font-size: 44px; pointer-events: none; animation: floatUp 2.4s ease-out forwards; z-index: 10; }
@@ -144,7 +145,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     body.isHost #hostBtn { display: inline-block; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
   </style>
-</head><body>
+</head>
+<body>
 
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
@@ -241,7 +243,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       </form>
     </div>
   </div>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>  <script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
+    <script>
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
@@ -473,7 +476,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       f.style.left = 15 + Math.random() * 65 + "%";
       tile.appendChild(f);
       setTimeout(() => f.remove(), 2500);
-    }    function addHostBar(tile, id) {
+    }
+        function addHostBar(tile, id) {
       if (id === "me" || tile.querySelector(".hostBar")) return;
       const bar = document.createElement("div");
       bar.className = "hostBar";
@@ -760,7 +764,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       e.target.textContent = mirrorOn ? "Mirror: on" : "Mirror: off";
       const t = document.getElementById("tile-me");
       if (t) t.classList.toggle("mirror", mirrorOn && !screenStream);
-    };    const msgEls = {};
+    };
+        const msgEls = {};
     function addMessage(m) {
       const div = document.createElement("div");
       div.className = "msg";
@@ -975,7 +980,8 @@ const PAGE = String.raw`<!DOCTYPE html>
         btn.onclick = () => ws.send(JSON.stringify({ type: "pollvote", option: i }));
         opts.appendChild(btn);
       });
-    }    async function onServerMessage(event) {
+    }
+        async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") { showRoomList(msg.rooms); return; }
@@ -1130,7 +1136,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "ice" && peers[msg.from]) {
         try { await peers[msg.from].addIceCandidate(msg.candidate); } catch {}
       }
-          EMOJIS.forEach((em) => {
+      if (msg.type === "left") { removeTile(msg.id); leaveSound(); }
+    }
+        EMOJIS.forEach((em) => {
       const b = document.createElement("button");
       b.textContent = em;
       b.onclick = () => { ws.send(JSON.stringify({ type: "react", emoji: em })); picker.style.display = "none"; };
@@ -1260,8 +1268,8 @@ const PAGE = String.raw`<!DOCTYPE html>
 </body>
 </html>`;
 
-// ===== END OF BOX 1: now paste Box 2 directly below this line ===== (msg.type === "left") { removeTile(msg.id); leaveSound(); }
-    }const app = express();
+// ===== END OF BOX 1: now paste Box 2 directly below this line =====
+const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const server = http.createServer(app);
@@ -1362,7 +1370,8 @@ function removeFromRoom(ws) {
     broadcastTyping(room);
     broadcastRooms();
   }
-}wss.on("connection", (ws) => {
+}
+wss.on("connection", (ws) => {
   ws.id = String(nextId++);
   ws.room = null;
   ws.chatOnly = false;
