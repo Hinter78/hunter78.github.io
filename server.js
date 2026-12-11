@@ -78,7 +78,12 @@ const PAGE = String.raw`<!DOCTYPE html>
     #controls .leave { background: #d9435a; color: #fff; }
     #emojiPicker { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px; gap: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; }
     #emojiPicker button { font-size: 26px; padding: 6px 10px; background: transparent; }
-    #chat { display: none; width: 320px; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); }
+    #chat { display: none; width: 320px; min-width: 0; flex-shrink: 0; overflow: hidden; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); }
+    #chatTitle { position: relative; }
+    .xBtn { position: absolute; top: 6px; left: 6px; width: 28px; height: 28px; border: none; border-radius: 50%; background: #d9435a; color: #fff; font-size: 16px; line-height: 1; cursor: pointer; z-index: 5; }
+    #chatTitle .xBtn { top: 50%; transform: translateY(-50%); }
+    #chatTitle .titleText { margin-left: 36px; }
+    #hostPanel .xBtn { position: sticky; align-self: flex-start; flex-shrink: 0; }
     #chatTitle { padding: 12px; font-weight: bold; border-bottom: 1px solid var(--border); }
     #messages { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
     .msg { background: var(--panel2); padding: 6px 10px; border-radius: 8px; word-wrap: break-word; position: relative; }
@@ -90,10 +95,10 @@ const PAGE = String.raw`<!DOCTYPE html>
     .miniPicker button:hover { background: var(--panel2); }
     #typing { min-height: 18px; padding: 0 12px; font-size: 13px; opacity: .8; }
     #chatForm { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
-    #chatInput { flex: 1; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
+    #chatInput { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
     #picBtn { display: flex; align-items: center; padding: 0 10px; border-radius: 8px; background: var(--panel2); cursor: pointer; font-size: 18px; }
     .msg img { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border-radius: 8px; }
-    #chatForm button { padding: 10px 14px; border: none; border-radius: 8px; background: #5b6cff; color: #fff; cursor: pointer; }
+    #chatForm button { flex-shrink: 0; padding: 10px 14px; border: none; border-radius: 8px; background: #5b6cff; color: #fff; cursor: pointer; }
     #toasts { position: fixed; top: 14px; right: 14px; z-index: 30; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
     .toast { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 5px solid #5b6cff; padding: 10px 14px; border-radius: 10px; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: toastIn .25s ease-out, toastOut .4s ease-in 3.6s forwards; }
     .toast b { display: block; font-size: 13px; margin-bottom: 2px; }
@@ -113,7 +118,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     #callLights { position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 5; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none; }
     #callLights::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #0b3d1e; }
     #main { position: relative; }
-    #countdown { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; background: repeating-linear-gradient(45deg, #c8283c 0, #c8283c 12px, #ffffff 12px, #ffffff 24px); color: #0f4d2b; padding: 6px 20px; border-radius: 16px; border: 3px solid #0f4d2b; font-size: 15px; font-weight: bold; text-shadow: 0 0 4px #fff, 0 0 6px #fff; pointer-events: none; white-space: nowrap; animation: countGlow 2.4s ease-in-out infinite; }
+    #countdown { display: none !important; position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; background: repeating-linear-gradient(45deg, #c8283c 0, #c8283c 12px, #ffffff 12px, #ffffff 24px); color: #0f4d2b; padding: 6px 20px; border-radius: 16px; border: 3px solid #0f4d2b; font-size: 15px; font-weight: bold; text-shadow: 0 0 4px #fff, 0 0 6px #fff; pointer-events: none; white-space: nowrap; animation: countGlow 2.4s ease-in-out infinite; }
     @keyframes countGlow { 0%, 100% { box-shadow: 0 0 10px #ffd23b, 0 0 18px rgba(255, 210, 59, .5); } 50% { box-shadow: 0 0 20px #ffd23b, 0 0 34px rgba(255, 210, 59, .9); } }
     #santaBanner { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; background: rgba(10, 16, 40, .92); color: #fff; border: 3px solid #ffd23b; border-radius: 18px; padding: 24px 36px; font-size: 26px; font-weight: bold; text-align: center; box-shadow: 0 0 30px #ffd23b; pointer-events: none; }
     #announceBanner { display: none; position: absolute; top: 90px; left: 50%; transform: translateX(-50%); z-index: 22; max-width: 80%; background: linear-gradient(135deg, #c8283c, #0f4d2b); color: #fff; border: 3px solid #ffd23b; border-radius: 16px; padding: 16px 28px; font-size: 22px; font-weight: bold; text-align: center; box-shadow: 0 0 26px #ffd23b; pointer-events: none; }
@@ -190,6 +195,7 @@ const PAGE = String.raw`<!DOCTYPE html>
           <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
         </div>
         <div id="hostPanel">
+          <button class="xBtn" id="hostClose" title="Close host controls">X</button>
           <button id="hpMute">Mute everyone</button>
           <button id="hpCam">Turn off everyone's cameras</button>
           <button id="hpShare">Block screen sharing for everyone</button>
@@ -215,7 +221,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle">Chat</div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
       <div id="messages"></div>
       <div id="typing"></div>
       <form id="chatForm">
@@ -870,7 +876,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         roomLocks = msg.locks || roomLocks;
         document.getElementById("join").style.display = "none";
         document.getElementById("call").style.display = "flex";
-        document.getElementById("chatTitle").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
+        document.getElementById("chatTitleText").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
         startTimer(msg.startedAt || Date.now());
         if (msg.poll) renderPoll(msg.poll);
         if (chatOnlyMode) {
@@ -1040,6 +1046,11 @@ const PAGE = String.raw`<!DOCTYPE html>
       document.querySelectorAll(".miniPicker").forEach((p) => { p.style.display = "none"; });
     });
     document.getElementById("leave").onclick = leaveCall;
+    document.getElementById("chatClose").onclick = () => {
+      if (chatOnlyMode) { leaveCall(); return; }
+      chatPanel.style.display = "none";
+    };
+    document.getElementById("hostClose").onclick = () => { hostPanel.style.display = "none"; };
     window.addEventListener("beforeunload", () => { if (ws) ws.close(); });
 
     (function watchRooms() {
@@ -1054,6 +1065,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 </html>`;
 
 // ===== END OF BOX 1: now paste Box 2 directly below this line =====
+
 const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
@@ -1375,4 +1387,3 @@ setInterval(() => {
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log("Running on port " + PORT));
 // ===== FILE END =====
-
