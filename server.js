@@ -1,8 +1,11 @@
+// ===== START OF BOX 1: paste this over your whole old file =====
 const express = require("express");
 const http = require("http");
+const fs = require("fs");
+const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 
-const PAGE = `<!DOCTYPE html>
+const PAGE = String.raw`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -14,6 +17,7 @@ const PAGE = `<!DOCTYPE html>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
     #themeBtn { position: fixed; top: 52px; left: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
+    #timer { position: fixed; top: 14px; left: 12px; z-index: 20; padding: 6px 14px; border-radius: 20px; background: var(--panel2); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; display: none; }
     #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #060b24 0%, #14224f 55%, #2c3e73 100%); color: #fff; }
     body.light #join { background: linear-gradient(to bottom, #8fb4e8 0%, #c5daf5 55%, #e8f0fb 100%); color: #14161f; }
     #join > .box { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 34px; background: rgba(10, 16, 40, 0.72); border-radius: 18px; border: 3px solid transparent; animation: boxGlow 4s linear infinite; backdrop-filter: blur(4px); color: #fff; }
@@ -59,6 +63,7 @@ const PAGE = `<!DOCTYPE html>
     #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
     .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; min-height: 200px; }
     .tile video { width: 100%; height: 100%; object-fit: cover; }
+    .tile.mirror video { transform: scaleX(-1); }
     .tile .avatar { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #1c1f2e; }
     .tile.camoff .avatar { display: flex; }
     .avatar div { width: 96px; height: 96px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: bold; color: #fff; }
@@ -100,9 +105,10 @@ const PAGE = `<!DOCTYPE html>
     .hostBar button { font-size: 12px; padding: 4px 7px; border: none; border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; }
     .hostBar button.on { background: #d9435a; }
     body.isHost .hostBar { display: flex; }
-    #hostPanel { display: none; position: absolute; bottom: 62px; right: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; }
+    #hostPanel { display: none; position: absolute; bottom: 62px; right: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 240px; max-height: 70vh; overflow-y: auto; }
     #hostPanel button { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #hostPanel button.on { background: #d9435a; color: #fff; }
+    #hostPanel .sectionTitle { font-size: 13px; font-weight: bold; margin-top: 4px; }
     #callSnow { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
     #callLights { position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 5; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none; }
     #callLights::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #0b3d1e; }
@@ -111,8 +117,16 @@ const PAGE = `<!DOCTYPE html>
     @keyframes countGlow { 0%, 100% { box-shadow: 0 0 10px #ffd23b, 0 0 18px rgba(255, 210, 59, .5); } 50% { box-shadow: 0 0 20px #ffd23b, 0 0 34px rgba(255, 210, 59, .9); } }
     #santaBanner { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; background: rgba(10, 16, 40, .92); color: #fff; border: 3px solid #ffd23b; border-radius: 18px; padding: 24px 36px; font-size: 26px; font-weight: bold; text-align: center; box-shadow: 0 0 30px #ffd23b; pointer-events: none; }
     #announceBanner { display: none; position: absolute; top: 90px; left: 50%; transform: translateX(-50%); z-index: 22; max-width: 80%; background: linear-gradient(135deg, #c8283c, #0f4d2b); color: #fff; border: 3px solid #ffd23b; border-radius: 16px; padding: 16px 28px; font-size: 22px; font-weight: bold; text-align: center; box-shadow: 0 0 26px #ffd23b; pointer-events: none; }
-    #bannedList { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-    #bannedList .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--panel2); padding: 4px 8px; border-radius: 8px; }
+    #pollBox { display: none; position: absolute; top: 90px; right: 12px; z-index: 21; width: 260px; background: var(--panel); color: var(--text); border: 2px solid #ffd23b; border-radius: 14px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+    #pollBox .q { font-weight: bold; margin-bottom: 8px; }
+    #pollBox .opt { position: relative; display: block; width: 100%; margin-top: 6px; padding: 8px 10px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); text-align: left; cursor: pointer; overflow: hidden; font-size: 14px; }
+    #pollBox .opt .fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(91, 108, 255, .45); z-index: 0; }
+    #pollBox .opt .txt { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; }
+    #pollBox .opt.mine { outline: 2px solid #3bff6a; }
+    #pollBox .closeP { margin-top: 8px; font-size: 12px; padding: 4px 10px; border: none; border-radius: 8px; background: #d9435a; color: #fff; cursor: pointer; display: none; }
+    body.isHost #pollBox .closeP { display: inline-block; }
+    #bannedList, #banLogList { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    #bannedList .row, #banLogList .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--panel2); padding: 4px 8px; border-radius: 8px; }
     #bannedList .row button { font-size: 12px; padding: 3px 8px; }
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
@@ -121,6 +135,7 @@ const PAGE = `<!DOCTYPE html>
 </head>
 <body>
 
+  <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
   <div id="toasts"></div>
 
@@ -165,6 +180,7 @@ const PAGE = `<!DOCTYPE html>
       <div id="countdown"></div>
       <div id="santaBanner"></div>
       <div id="announceBanner"></div>
+      <div id="pollBox"><div class="q" id="pollQ"></div><div id="pollOpts"></div><button class="closeP" id="pollClose">Close poll</button></div>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
@@ -180,11 +196,16 @@ const PAGE = `<!DOCTYPE html>
           <button id="hpChat">Lock the chat for everyone</button>
           <button id="hpSanta">Pick a secret Santa</button>
           <button id="hpAnnounce">Send an announcement</button>
-          <div id="bannedTitle" style="font-size:13px;font-weight:bold;">Banned people</div>
+          <button id="hpPoll">Start a poll</button>
+          <button id="hpRoomCode">Change Room 3 password</button>
+          <div class="sectionTitle">Banned people</div>
           <div id="bannedList"></div>
+          <div class="sectionTitle">Ban log</div>
+          <div id="banLogList"></div>
         </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
+        <button id="mirrorBtn">Mirror: on</button>
         <button id="bgBtn">Background</button>
         <button id="share">Share screen</button>
         <button id="react">React</button>
@@ -222,8 +243,19 @@ const PAGE = `<!DOCTYPE html>
     const picker = document.getElementById("emojiPicker");
     const bgPanel = document.getElementById("bgPanel");
     const hostPanel = document.getElementById("hostPanel");
+    const timerEl = document.getElementById("timer");
     const EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
-    const CHAT_EMOJIS = ["\u{1F602}", "\u{1F44D}", "\u2764\uFE0F", "\u{1F62E}"];
+
+    // a random id saved in this browser, used for device bans
+    function getDeviceId() {
+      let d = localStorage.getItem("deviceId");
+      if (!d) {
+        d = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+        localStorage.setItem("deviceId", d);
+      }
+      return d;
+    }
+    const deviceId = getDeviceId();
 
     (function theme() {
       if (localStorage.getItem("theme") === "light") document.body.classList.add("light");
@@ -242,11 +274,13 @@ const PAGE = `<!DOCTYPE html>
     })();
     function saveNameIfWanted() {
       if (rememberBox.checked) localStorage.setItem("savedName", nameInput.value.trim());
-      else localStorage.removeItem("savedName");
+      else { localStorage.removeItem("savedName"); localStorage.removeItem("hunterToken"); }
     }
 
     function updateHunterBox() {
-      hunterCodeInput.style.display = nameInput.value.trim() === "Hunter" ? "block" : "none";
+      const isH = nameInput.value.trim() === "Hunter";
+      const haveToken = !!localStorage.getItem("hunterToken");
+      hunterCodeInput.style.display = (isH && !haveToken) ? "block" : "none";
     }
     nameInput.addEventListener("input", updateHunterBox);
     updateHunterBox();
@@ -302,11 +336,27 @@ const PAGE = `<!DOCTYPE html>
       setInterval(tick, 3600000);
     })();
 
+    // meeting timer: counts up from when the room's call started (server sends the start time)
+    let meetingStart = null, timerInterval = null;
+    function fmtDuration(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      const mm = (h ? String(m).padStart(2, "0") : String(m));
+      return (h ? h + ":" : "") + mm + ":" + String(sec).padStart(2, "0");
+    }
+    function startTimer(startMs) {
+      meetingStart = startMs;
+      timerEl.style.display = "block";
+      clearInterval(timerInterval);
+      const tick = () => { timerEl.textContent = "Meeting time: " + fmtDuration(Date.now() - meetingStart); };
+      tick();
+      timerInterval = setInterval(tick, 1000);
+    }
+
     function showSanta(name) {
       const banner = document.getElementById("santaBanner");
       banner.textContent = "\u{1F385} Secret Santa: " + name + "! \u{1F381}";
       banner.style.display = "block";
-      const tileId = name === myName ? "me" : null;
       ding();
       const tiles = [...document.querySelectorAll(".tile")];
       tiles.forEach((t) => {
@@ -316,6 +366,16 @@ const PAGE = `<!DOCTYPE html>
         }
       });
       setTimeout(() => { banner.style.display = "none"; }, 5000);
+    }
+
+    let announceTimer = null;
+    function showAnnouncement(text) {
+      const b = document.getElementById("announceBanner");
+      b.textContent = "\u{1F4E2} " + text;
+      b.style.display = "block";
+      ding();
+      clearTimeout(announceTimer);
+      announceTimer = setTimeout(() => { b.style.display = "none"; }, 8000);
     }
 
     roomSelect.onchange = () => {
@@ -328,6 +388,7 @@ const PAGE = `<!DOCTYPE html>
     let isHost = false;
     let hostForced = { mute: false, cam: false, share: false, chat: false };
     let roomLocks = { mute: false, cam: false, share: false, chat: false };
+    let mirrorOn = true;
     const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
     let audioCtx = null;
@@ -384,13 +445,7 @@ const PAGE = `<!DOCTYPE html>
       if (id === "me" || tile.querySelector(".hostBar")) return;
       const bar = document.createElement("div");
       bar.className = "hostBar";
-      const defs = [
-        ["mute", "Mute"],
-        ["cam", "Cam off"],
-        ["share", "No share"],
-        ["chat", "No chat"],
-        ["kick", "Kick"]
-      ];
+      const defs = [["mute", "Mute"], ["cam", "Cam off"], ["share", "No share"], ["chat", "No chat"], ["kick", "Kick"], ["ban", "Ban"]];
       defs.forEach(([action, label]) => {
         const b = document.createElement("button");
         b.textContent = label;
@@ -398,6 +453,8 @@ const PAGE = `<!DOCTYPE html>
         b.onclick = () => {
           if (action === "kick") {
             if (confirm("Kick this person?")) ws.send(JSON.stringify({ type: "hostkick", target: id }));
+          } else if (action === "ban") {
+            if (confirm("Ban this person's device until you unban it?")) ws.send(JSON.stringify({ type: "hostban", target: id }));
           } else {
             const on = !b.classList.contains("on");
             b.classList.toggle("on", on);
@@ -430,6 +487,7 @@ const PAGE = `<!DOCTYPE html>
       letter.style.background = colorFor(baseName);
       if (camOff !== undefined) camOffState[id] = camOff;
       tile.classList.toggle("camoff", !!camOffState[id]);
+      if (id === "me") tile.classList.toggle("mirror", mirrorOn && !screenStream);
     }
 
     function removeTile(id) {
@@ -533,6 +591,14 @@ const PAGE = `<!DOCTYPE html>
       img.src = URL.createObjectURL(file);
     };
 
+    // mirror button: flips only YOUR own preview, other people still see you the normal way round
+    document.getElementById("mirrorBtn").onclick = (e) => {
+      mirrorOn = !mirrorOn;
+      e.target.textContent = mirrorOn ? "Mirror: on" : "Mirror: off";
+      const t = document.getElementById("tile-me");
+      if (t) t.classList.toggle("mirror", mirrorOn && !screenStream);
+    };
+
     const msgEls = {};
     function addMessage(m) {
       const div = document.createElement("div");
@@ -616,7 +682,14 @@ const PAGE = `<!DOCTYPE html>
       const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(proto + "://" + location.host);
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: "join", room: roomSelect.value, name, code: codeInput.value.trim(), hunterCode: hunterCodeInput.value.trim(), chatOnly: !wantCall }));
+        ws.send(JSON.stringify({
+          type: "join", room: roomSelect.value, name,
+          code: codeInput.value.trim(),
+          hunterCode: hunterCodeInput.value.trim(),
+          hunterToken: localStorage.getItem("hunterToken") || "",
+          deviceId,
+          chatOnly: !wantCall
+        }));
       };
       ws.onclose = () => { if (document.getElementById("call").style.display === "flex") location.reload(); };
       ws.onmessage = onServerMessage;
@@ -686,36 +759,81 @@ const PAGE = `<!DOCTYPE html>
       return !isHost && (hostForced.chat || roomLocks.chat);
     }
 
+    function renderBanned(list) {
+      const box = document.getElementById("bannedList");
+      box.innerHTML = "";
+      if (!list.length) { box.textContent = "Nobody is banned."; return; }
+      list.forEach((b) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        const s = document.createElement("span");
+        s.textContent = b.name;
+        const btn = document.createElement("button");
+        btn.textContent = "Unban";
+        btn.onclick = () => ws.send(JSON.stringify({ type: "hostunban", deviceId: b.deviceId }));
+        row.appendChild(s); row.appendChild(btn);
+        box.appendChild(row);
+      });
+    }
+    function renderBanLog(list) {
+      const box = document.getElementById("banLogList");
+      box.innerHTML = "";
+      if (!list.length) { box.textContent = "Nothing yet."; return; }
+      list.slice().reverse().forEach((e) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.textContent = e.action + ": " + e.name + " (" + new Date(e.at).toLocaleString() + ")";
+        box.appendChild(row);
+      });
+    }
+
+    function renderPoll(p) {
+      const box = document.getElementById("pollBox");
+      if (!p) { box.style.display = "none"; return; }
+      box.style.display = "block";
+      document.getElementById("pollQ").textContent = p.question;
+      const opts = document.getElementById("pollOpts");
+      opts.innerHTML = "";
+      const total = p.counts.reduce((a, b) => a + b, 0);
+      p.options.forEach((o, i) => {
+        const btn = document.createElement("button");
+        btn.className = "opt" + (p.myVote === i ? " mine" : "");
+        const pct = total ? Math.round((p.counts[i] / total) * 100) : 0;
+        const fill = document.createElement("div");
+        fill.className = "fill";
+        fill.style.width = pct + "%";
+        const txt = document.createElement("div");
+        txt.className = "txt";
+        const a = document.createElement("span"); a.textContent = o;
+        const b = document.createElement("span"); b.textContent = p.counts[i] + " (" + pct + "%)";
+        txt.appendChild(a); txt.appendChild(b);
+        btn.appendChild(fill); btn.appendChild(txt);
+        btn.onclick = () => ws.send(JSON.stringify({ type: "pollvote", option: i }));
+        opts.appendChild(btn);
+      });
+    }
+
     async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
-      if (msg.type === "rooms") {
-        showRoomList(msg.rooms);
-        return;
-      }
+      if (msg.type === "rooms") { showRoomList(msg.rooms); return; }
 
       if (msg.type === "error") {
         errorBox.textContent = msg.message;
+        if (msg.clearToken) { localStorage.removeItem("hunterToken"); updateHunterBox(); }
         if (rawStream) rawStream.getTracks().forEach((t) => t.stop());
         ws.onclose = null; ws.close();
         return;
       }
 
-      if (msg.type === "kicked") {
-        alert("You were removed from the call by the host.");
-        leaveCall();
-        return;
-      }
-
-      if (msg.type === "santa") {
-        showSanta(msg.name);
-        return;
-      }
-
-      if (msg.type === "force") {
-        applyForce(msg.action, !!msg.on);
-        return;
-      }
+      if (msg.type === "kicked") { alert("You were removed from the call by the host."); leaveCall(); return; }
+      if (msg.type === "banned") { alert("You have been banned by the host."); leaveCall(); return; }
+      if (msg.type === "santa") { showSanta(msg.name); return; }
+      if (msg.type === "announce") { showAnnouncement(msg.text); return; }
+      if (msg.type === "force") { applyForce(msg.action, !!msg.on); return; }
+      if (msg.type === "bans") { renderBanned(msg.banned); renderBanLog(msg.log); return; }
+      if (msg.type === "poll") { renderPoll(msg.poll); return; }
+      if (msg.type === "hunterToken") { if (rememberBox.checked) localStorage.setItem("hunterToken", msg.token); return; }
 
       if (msg.type === "locks") {
         const before = roomLocks;
@@ -753,6 +871,8 @@ const PAGE = `<!DOCTYPE html>
         document.getElementById("join").style.display = "none";
         document.getElementById("call").style.display = "flex";
         document.getElementById("chatTitle").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
+        startTimer(msg.startedAt || Date.now());
+        if (msg.poll) renderPoll(msg.poll);
         if (chatOnlyMode) {
           chatPanel.style.display = "flex";
           chatPanel.style.width = "100%";
@@ -764,7 +884,6 @@ const PAGE = `<!DOCTYPE html>
           chatPanel.insertBefore(back, chatPanel.firstChild);
         } else {
           if (!navigator.mediaDevices.getDisplayMedia) shareBtn.style.display = "none";
-          // start with camera and microphone off
           rawStream.getVideoTracks()[0].enabled = false;
           rawStream.getAudioTracks()[0].enabled = false;
           document.getElementById("cam").textContent = "Camera on";
@@ -862,6 +981,26 @@ const PAGE = `<!DOCTYPE html>
     };
 
     document.getElementById("hpSanta").onclick = () => { ws.send(JSON.stringify({ type: "hostsanta" })); hostPanel.style.display = "none"; };
+    document.getElementById("hpAnnounce").onclick = () => {
+      const text = prompt("What should the announcement say?");
+      if (text && text.trim()) ws.send(JSON.stringify({ type: "hostannounce", text: text.trim() }));
+      hostPanel.style.display = "none";
+    };
+    document.getElementById("hpPoll").onclick = () => {
+      const q = prompt("Poll question?");
+      if (!q || !q.trim()) return;
+      const o = prompt("Options, separated by commas (2 to 6). Example: Pizza, Tacos, Burgers");
+      if (!o) return;
+      const options = o.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 6);
+      if (options.length < 2) { showToast("Poll", "A poll needs at least 2 options."); return; }
+      ws.send(JSON.stringify({ type: "hostpoll", question: q.trim(), options }));
+      hostPanel.style.display = "none";
+    };
+    document.getElementById("pollClose").onclick = () => ws.send(JSON.stringify({ type: "hostpollclose" }));
+    document.getElementById("hpRoomCode").onclick = () => {
+      const c = prompt("New Room 3 password (letters or numbers):");
+      if (c && c.trim()) { ws.send(JSON.stringify({ type: "hostroomcode", code: c.trim() })); showToast("Host", "Room 3 password changed."); }
+    };
     document.getElementById("hostBtn").onclick = () => { hostPanel.style.display = hostPanel.style.display === "flex" ? "none" : "flex"; };
     [["hpMute", "mute"], ["hpCam", "cam"], ["hpShare", "share"], ["hpChat", "chat"]].forEach(([btnId, key]) => {
       document.getElementById(btnId).onclick = () => {
@@ -912,22 +1051,35 @@ const PAGE = `<!DOCTYPE html>
     })();
   </script>
 </body>
-</html>`;const app = express();
+</html>`;
+
+// ===== END OF BOX 1: now paste Box 2 directly below this line =====
+const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
 
-const ROOM3_CODE = "1201";
 const HUNTER_CODE = "120113";
 const VALID_ROOMS = ["room1", "room2", "room3"];
 const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
 const MAX_HISTORY = 40;
+
+// ---- saved data (survives restarts as long as your host keeps files) ----
+const DATA_FILE = "data.json";
+let saved = { room3Code: "1201", banned: [], banLog: [], hunterTokens: [] };
+try { saved = Object.assign(saved, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
+function saveData() {
+  try { fs.writeFileSync(DATA_FILE, JSON.stringify(saved)); } catch (e) { console.log("Could not save data.json"); }
+}
+
 const rooms = {};
 const history = { room1: [], room2: [], room3: [] };
 const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
 const newLocks = () => ({ mute: false, cam: false, share: false, chat: false });
 const roomLocks = { room1: newLocks(), room2: newLocks(), room3: newLocks() };
+const roomStart = { room1: null, room2: null, room3: null };
+const polls = { room1: null, room2: null, room3: null };
 const watchers = new Set();
 let nextId = 1;
 let nextMsgId = 1;
@@ -960,20 +1112,40 @@ function broadcastTyping(room) {
   });
 }
 
+function pollFor(room, ws) {
+  const p = polls[room];
+  if (!p) return null;
+  const counts = p.options.map(() => 0);
+  p.votes.forEach((opt) => { counts[opt]++; });
+  return { question: p.question, options: p.options, counts, myVote: p.votes.has(ws.id) ? p.votes.get(ws.id) : null };
+}
+function broadcastPoll(room) {
+  roomMembers(room).forEach((p) => send(p, { type: "poll", poll: pollFor(room, p) }));
+}
+
+function sendBansToHosts(room) {
+  roomMembers(room).filter((p) => p.isHost).forEach((h) => {
+    send(h, { type: "bans", banned: saved.banned, log: saved.banLog.slice(-30) });
+  });
+}
+
 function removeFromRoom(ws) {
   watchers.delete(ws);
   if (ws.room && rooms[ws.room] && rooms[ws.room].has(ws.id)) {
-    rooms[ws.room].delete(ws.id);
-    typers[ws.room].delete(ws.id);
-    for (const p of rooms[ws.room].values()) {
+    const room = ws.room;
+    rooms[room].delete(ws.id);
+    typers[room].delete(ws.id);
+    if (polls[room]) { polls[room].votes.delete(ws.id); broadcastPoll(room); }
+    for (const p of rooms[room].values()) {
       if (!ws.chatOnly) send(p, { type: "left", id: ws.id });
     }
-    // when the last host leaves, clear the room-wide locks so nobody stays stuck
-    if (ws.isHost && !roomMembers(ws.room).some((p) => p.isHost)) {
-      roomLocks[ws.room] = newLocks();
-      for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
+    if (ws.isHost && !roomMembers(room).some((p) => p.isHost)) {
+      roomLocks[room] = newLocks();
+      for (const p of roomMembers(room)) send(p, { type: "locks", locks: roomLocks[room] });
     }
-    broadcastTyping(ws.room);
+    // when the room empties, the meeting is over: reset the timer and the poll
+    if (roomMembers(room).length === 0) { roomStart[room] = null; polls[room] = null; }
+    broadcastTyping(room);
     broadcastRooms();
   }
 }
@@ -983,6 +1155,7 @@ wss.on("connection", (ws) => {
   ws.room = null;
   ws.chatOnly = false;
   ws.isHost = false;
+  ws.deviceId = "";
   ws.forced = { mute: false, cam: false, share: false, chat: false };
   ws.isAlive = true;
   ws.on("pong", () => { ws.isAlive = true; });
@@ -1000,25 +1173,45 @@ wss.on("connection", (ws) => {
     if (msg.type === "join") {
       if (ws.room) return;
       if (!VALID_ROOMS.includes(msg.room)) return;
-      if (msg.room === "room3" && msg.code !== ROOM3_CODE) {
+      const deviceId = String(msg.deviceId || "").slice(0, 80);
+      if (deviceId && saved.banned.some((b) => b.deviceId === deviceId)) {
+        send(ws, { type: "error", message: "You have been banned from Friends Call." });
+        return;
+      }
+      if (msg.room === "room3" && msg.code !== saved.room3Code) {
         send(ws, { type: "error", message: "Wrong code for Room 3." });
         return;
       }
       const joinName = String(msg.name || "Guest").slice(0, 30);
-      if (joinName.trim() === "Hunter" && msg.hunterCode !== HUNTER_CODE) {
-        send(ws, { type: "error", message: "Wrong code for the name Hunter." });
-        return;
+      let newToken = null;
+      if (joinName.trim() === "Hunter") {
+        const tokenOk = typeof msg.hunterToken === "string" && msg.hunterToken && saved.hunterTokens.includes(msg.hunterToken);
+        const codeOk = msg.hunterCode === HUNTER_CODE;
+        if (!tokenOk && !codeOk) {
+          send(ws, { type: "error", message: "Wrong code for the name Hunter.", clearToken: !!msg.hunterToken });
+          return;
+        }
+        if (codeOk && !tokenOk) {
+          newToken = crypto.randomBytes(24).toString("hex");
+          saved.hunterTokens.push(newToken);
+          if (saved.hunterTokens.length > 20) saved.hunterTokens.shift();
+          saveData();
+        }
       }
       ws.room = msg.room;
       ws.chatOnly = !!msg.chatOnly;
       ws.name = joinName;
+      ws.deviceId = deviceId;
       ws.isHost = joinName.trim() === "Hunter";
       rooms[ws.room] = rooms[ws.room] || new Map();
       const room = rooms[ws.room];
+      if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
 
       const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name }));
-      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, locks: roomLocks[ws.room] });
+      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
       room.set(ws.id, ws);
+      if (newToken) send(ws, { type: "hunterToken", token: newToken });
+      if (ws.isHost) sendBansToHosts(ws.room);
 
       if (!ws.chatOnly) {
         for (const p of room.values()) {
@@ -1070,12 +1263,46 @@ wss.on("connection", (ws) => {
       for (const p of roomMembers(ws.room)) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
     }
 
-    // ---- host powers: only a Hunter who joined with the code ----
+    if (msg.type === "pollvote" && ws.room && polls[ws.room]) {
+      const p = polls[ws.room];
+      const opt = Number(msg.option);
+      if (!Number.isInteger(opt) || opt < 0 || opt >= p.options.length) return;
+      p.votes.set(ws.id, opt);
+      broadcastPoll(ws.room);
+    }
+
+    // ---- host powers: only a Hunter who joined with the code or a saved token ----
     if (msg.type === "hostkick" && ws.room && ws.isHost) {
       const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
       if (target && target.id !== ws.id) {
         send(target, { type: "kicked" });
         setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+      }
+    }
+
+    if (msg.type === "hostban" && ws.room && ws.isHost) {
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id) {
+        if (target.deviceId && !saved.banned.some((b) => b.deviceId === target.deviceId)) {
+          saved.banned.push({ deviceId: target.deviceId, name: target.name });
+        }
+        saved.banLog.push({ action: "Banned", name: target.name, at: Date.now() });
+        if (saved.banLog.length > 100) saved.banLog.shift();
+        saveData();
+        send(target, { type: "banned" });
+        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+        VALID_ROOMS.forEach(sendBansToHosts);
+      }
+    }
+
+    if (msg.type === "hostunban" && ws.room && ws.isHost) {
+      const idx = saved.banned.findIndex((b) => b.deviceId === msg.deviceId);
+      if (idx !== -1) {
+        const gone = saved.banned.splice(idx, 1)[0];
+        saved.banLog.push({ action: "Unbanned", name: gone.name, at: Date.now() });
+        if (saved.banLog.length > 100) saved.banLog.shift();
+        saveData();
+        VALID_ROOMS.forEach(sendBansToHosts);
       }
     }
 
@@ -1101,6 +1328,32 @@ wss.on("connection", (ws) => {
       for (const p of roomMembers(ws.room)) send(p, { type: "santa", name: pick.name });
     }
 
+    if (msg.type === "hostannounce" && ws.room && ws.isHost) {
+      const text = String(msg.text || "").trim().slice(0, 200);
+      if (!text) return;
+      for (const p of roomMembers(ws.room)) send(p, { type: "announce", text });
+    }
+
+    if (msg.type === "hostpoll" && ws.room && ws.isHost) {
+      const question = String(msg.question || "").trim().slice(0, 120);
+      const options = Array.isArray(msg.options) ? msg.options.map((o) => String(o).trim().slice(0, 40)).filter(Boolean).slice(0, 6) : [];
+      if (!question || options.length < 2) return;
+      polls[ws.room] = { question, options, votes: new Map() };
+      broadcastPoll(ws.room);
+    }
+
+    if (msg.type === "hostpollclose" && ws.room && ws.isHost) {
+      polls[ws.room] = null;
+      broadcastPoll(ws.room);
+    }
+
+    if (msg.type === "hostroomcode" && ws.room && ws.isHost) {
+      const code = String(msg.code || "").trim().slice(0, 30);
+      if (!code) return;
+      saved.room3Code = code;
+      saveData();
+    }
+
     if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
       const target = rooms[ws.room] && rooms[ws.room].get(msg.to);
       if (target) send(target, { ...msg, from: ws.id, name: ws.name });
@@ -1121,3 +1374,5 @@ setInterval(() => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log("Running on port " + PORT));
+// ===== FILE END =====
+
