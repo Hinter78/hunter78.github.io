@@ -77,6 +77,9 @@ const PAGE = `<!DOCTYPE html>
     .msgReacts { margin-top: 4px; font-size: 14px; }
     .reactBtn { position: absolute; right: 6px; top: 4px; border: none; background: transparent; cursor: pointer; font-size: 14px; opacity: .5; }
     .reactBtn:hover { opacity: 1; }
+    .miniPicker { display: none; flex-wrap: wrap; gap: 2px; margin-top: 6px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+    .miniPicker button { border: none; background: transparent; cursor: pointer; font-size: 20px; padding: 2px 5px; border-radius: 6px; }
+    .miniPicker button:hover { background: var(--panel2); }
     #typing { min-height: 18px; padding: 0 12px; font-size: 13px; opacity: .8; }
     #chatForm { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
     #chatInput { flex: 1; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
@@ -395,13 +398,25 @@ const PAGE = `<!DOCTYPE html>
       rb.title = "React";
       const reacts = document.createElement("div");
       reacts.className = "msgReacts";
-      rb.onclick = () => {
-        const choices = CHAT_EMOJIS;
-        const pick = choices[(choices.indexOf(rb.dataset.last || "") + 1) % choices.length];
-        rb.dataset.last = pick;
-        ws.send(JSON.stringify({ type: "msgreact", msgId: m.msgId, emoji: pick }));
+      const mini = document.createElement("div");
+      mini.className = "miniPicker";
+      EMOJIS.forEach((em) => {
+        const eb = document.createElement("button");
+        eb.textContent = em;
+        eb.onclick = (ev) => {
+          ev.stopPropagation();
+          ws.send(JSON.stringify({ type: "msgreact", msgId: m.msgId, emoji: em }));
+          mini.style.display = "none";
+        };
+        mini.appendChild(eb);
+      });
+      rb.onclick = (ev) => {
+        ev.stopPropagation();
+        const open = mini.style.display === "flex";
+        document.querySelectorAll(".miniPicker").forEach((p) => { p.style.display = "none"; });
+        mini.style.display = open ? "none" : "flex";
       };
-      div.appendChild(who); div.appendChild(text); div.appendChild(rb); div.appendChild(reacts);
+      div.appendChild(who); div.appendChild(text); div.appendChild(rb); div.appendChild(mini); div.appendChild(reacts);
       messagesBox.appendChild(div);
       messagesBox.scrollTop = messagesBox.scrollHeight;
       msgEls[m.msgId] = { reacts, counts: {} };
@@ -620,6 +635,9 @@ const PAGE = `<!DOCTYPE html>
       iAmTyping = false;
       ws.send(JSON.stringify({ type: "typing", on: false }));
     };
+    document.addEventListener("click", () => {
+      document.querySelectorAll(".miniPicker").forEach((p) => { p.style.display = "none"; });
+    });
     document.getElementById("leave").onclick = leaveCall;
     window.addEventListener("beforeunload", () => { if (ws) ws.close(); });
 
