@@ -153,8 +153,11 @@ const PAGE = String.raw`<!DOCTYPE html>
     #soundBtn { display: none; }
     #dlBtn { display: none; }
     body.isHost #dlBtn { display: inline-block; }
+    #videos { min-height: 0; }
+    #controls { flex-shrink: 0; }
+    #controls button { padding: 8px 12px; font-size: 14px; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
-  </style>
+  </style
   <body>
 
   <div id="timer">Meeting time: 0:00</div>
@@ -292,8 +295,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       const c = localStorage.getItem("nameColor");
       if (c) { colorPick.value = c; useColor.checked = true; }
     })();
+    const whisperNames = {};
     function myColor() {
-      if (useColor.checked) localStorage.setItem("nameColor", colorPick.value);
+      if (useColor.checked && rememberBox.checked) localStorage.setItem("nameColor", colorPick.value);
       else localStorage.removeItem("nameColor");
       return useColor.checked ? colorPick.value : "";
     }
@@ -326,8 +330,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (saved) { nameInput.value = saved; rememberBox.checked = true; }
     })();
     function saveNameIfWanted() {
-      if (rememberBox.checked) localStorage.setItem("savedName", nameInput.value.trim());
-      else { localStorage.removeItem("savedName"); localStorage.removeItem("hunterToken"); localStorage.removeItem("modToken"); }
+      if (rememberBox.checked) { localStorage.setItem("savedName", nameInput.value.trim()); myColor(); }
+      else { localStorage.removeItem("savedName"); localStorage.removeItem("hunterToken"); localStorage.removeItem("modToken"); localStorage.removeItem("nameColor"); }
     }
 
     // the Hunter code box shows for the name Hunter; the mod code box shows when the server says this name is modded
@@ -1306,7 +1310,6 @@ const PAGE = String.raw`<!DOCTYPE html>
 
     // ---- private messages ----
     const whisperTo = document.getElementById("whisperTo");
-    const whisperNames = {};
     function refreshWhisperList() {
       const keep = whisperTo.value;
       whisperTo.innerHTML = "";
@@ -1426,7 +1429,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     })();
   </script>
 </body>
-</html>`;const app = express();
+</html>`;
+const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const server = http.createServer(app);
