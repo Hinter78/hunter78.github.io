@@ -9,7 +9,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Friends Call</title>
+  <​title>Friends Call<​/title>
   <style>
     :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
@@ -141,10 +141,21 @@ const PAGE = String.raw`<!DOCTYPE html>
     #bannedList .row button { font-size: 12px; padding: 3px 8px; }
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
+    .msg.whisperMsg { background: #4a2d6b; border: 1px dashed #c9a3ff; }
+    body.light .msg.whisperMsg { background: #efe2ff; }
+    .whisperTag { font-size: 12px; opacity: .85; font-style: italic; }
+    #whisperRow { display: flex; gap: 6px; padding: 6px 10px 0; align-items: center; font-size: 13px; }
+    #whisperTo { flex: 1; min-width: 0; padding: 6px; border-radius: 8px; border: none; background: var(--input-bg); color: var(--input-text); }
+    #colorPick { width: 44px; height: 38px; padding: 0; border: none; border-radius: 8px; background: transparent; cursor: pointer; }
+    #colorRow { display: flex; gap: 8px; align-items: center; font-size: 15px; }
+    #soundPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-wrap: wrap; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; max-width: 300px; }
+    #soundPanel button { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
+    #soundBtn { display: none; }
+    #dlBtn { display: none; }
+    body.isHost #dlBtn { display: inline-block; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
   </style>
-</head>
-<body>
+  <body>
 
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
@@ -172,6 +183,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
       <input id="modCode" placeholder="Your mod code" style="display:none">
       <label class="remember"><input type="checkbox" id="remember"> Remember me</label>
+      <div id="colorRow"><span>Name color</span><input type="color" id="colorPick" value="#5b6cff"><label class="remember"><input type="checkbox" id="useColor"> Use it</label></div>
       <select id="room">
         <option value="room1">Room 1</option>
         <option value="room2">Room 2</option>
@@ -196,6 +208,14 @@ const PAGE = String.raw`<!DOCTYPE html>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
+        <div id="soundPanel">
+          <button data-snd="airhorn">Airhorn</button>
+          <button data-snd="applause">Applause</button>
+          <button data-snd="trombone">Sad trombone</button>
+          <button data-snd="drumroll">Drumroll</button>
+          <button data-snd="bell">Sleigh bell</button>
+          <button data-snd="laugh">Laugh</button>
+        </div>
         <div id="bgPanel">
           <button id="bgNone">No background</button>
           <button id="bgBlur">Blur background</button>
@@ -214,6 +234,8 @@ const PAGE = String.raw`<!DOCTYPE html>
           <button class="hunterOnly" id="hpMod">Mod person</button>
           <button class="hunterOnly" id="hpUnmod">Unmod person</button>
           <button class="hunterOnly" id="hpRoomCode">Change Room 3 password</button>
+          <button class="hunterOnly" id="hpSoundOn">Give soundboard to person</button>
+          <button class="hunterOnly" id="hpSoundOff">Take soundboard from person</button>
           <div class="sectionTitle hunterOnly">Banned people</div>
           <div class="hunterOnly" id="bannedList"></div>
           <div class="sectionTitle hunterOnly">Ban log</div>
@@ -225,14 +247,17 @@ const PAGE = String.raw`<!DOCTYPE html>
         <button id="share">Share screen</button>
         <button id="react">React</button>
         <button id="chatBtn">Chat</button>
+        <button id="soundBtn">Soundboard</button>
+        <button id="dlBtn">Download chat</button>
         <button id="hostBtn">Host controls</button>
         <button class="leave" id="leave">Leave</button>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><​span class="titleText" id="chatTitleText">Chat<​/span></div>
       <div id="messages"></div>
       <div id="typing"></div>
+      <div id="whisperRow"><span>Send to</span><select id="whisperTo"><option value="">Everyone</option></select></div>
       <form id="chatForm">
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
         <label id="picBtn" title="Send a picture">📷<input type="file" id="picFile" accept="image/*" style="display:none"></label>
@@ -241,6 +266,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
+</head>
   <script>
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
@@ -260,6 +286,17 @@ const PAGE = String.raw`<!DOCTYPE html>
     const bgPanel = document.getElementById("bgPanel");
     const hostPanel = document.getElementById("hostPanel");
     const timerEl = document.getElementById("timer");
+    const colorPick = document.getElementById("colorPick");
+    const useColor = document.getElementById("useColor");
+    (function loadColor() {
+      const c = localStorage.getItem("nameColor");
+      if (c) { colorPick.value = c; useColor.checked = true; }
+    })();
+    function myColor() {
+      if (useColor.checked) localStorage.setItem("nameColor", colorPick.value);
+      else localStorage.removeItem("nameColor");
+      return useColor.checked ? colorPick.value : "";
+    }
     const EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
 
     // a random id saved in this browser, used for device bans
@@ -473,7 +510,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       tile.appendChild(f);
       setTimeout(() => f.remove(), 2500);
     }
-        function addHostBar(tile, id) {
+    function addHostBar(tile, id) {
       if (id === "me" || tile.querySelector(".hostBar")) return;
       const bar = document.createElement("div");
       bar.className = "hostBar";
@@ -506,7 +543,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><​span class='leavingBadge'>Leaving...<​/span><​span class='label'><​/span><​span class='micIcon'>\u{1F507}<​/span>";
         videos.appendChild(tile);
       }
       addHostBar(tile, id);
@@ -602,7 +639,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       }
       ws.send(JSON.stringify({ type: "micstate", off: !t.enabled }));
     }
-
+    
     let bgMode = "none", bgImage = null, segmenter = null, bgCanvas = null, bgCtx = null, bgVideo = null, bgRunning = false, bgOutStream = null;
     function setOutgoingVideo(track) {
       Object.values(peers).forEach((pc) => {
@@ -759,7 +796,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       div.className = "msg";
       const who = document.createElement("b");
       who.textContent = m.name + ": ";
-      who.style.color = colorFor(m.name);
+      who.style.color = m.color || colorFor(m.name);
       const text = document.createElement("span");
       text.textContent = m.text || "";
       let pic = null;
@@ -845,6 +882,7 @@ const PAGE = String.raw`<!DOCTYPE html>
           modCode: modCodeInput.value.trim(),
           modToken: localStorage.getItem("modToken") || "",
           deviceId,
+          color: myColor(),
           chatOnly: !wantCall
         }));
       };
@@ -885,7 +923,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         el.appendChild(line);
       });
     }
-        function applyForce(action, on) {
+    function applyForce(action, on) {
       hostForced[action] = on;
       if (action === "mute" && rawStream) {
         const t = rawStream.getAudioTracks()[0];
@@ -914,7 +952,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     function chatBlocked() {
       return !isHost && (hostForced.chat || roomLocks.chat);
     }
-
+    
     function renderBanned(list) {
       const box = document.getElementById("bannedList");
       box.innerHTML = "";
@@ -995,6 +1033,15 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "modToken") { if (rememberBox.checked) localStorage.setItem("modToken", msg.token); return; }
       if (msg.type === "modcheck") { nameIsModded = !!msg.modded; updateModBox(); return; }
       if (msg.type === "modnotice") { showToast("Host", msg.text); return; }
+      if (msg.type === "soundperm") {
+        canSound = !!msg.on;
+        soundBtn.style.display = canSound ? "inline-block" : "none";
+        if (msg.on) showToast("Host", "You can use the soundboard now.");
+        return;
+      }
+      if (msg.type === "playsound") { playSoundId(msg.sound); showToast(msg.from, "played a sound"); return; }
+      if (msg.type === "whisper") { addWhisper(msg); if (msg.fromId !== myId) { ding(); if (chatPanel.style.display !== "flex") showToast(msg.from + " (private)", msg.text); } return; }
+      if (msg.type === "chatlog") { saveChatFile(msg.text, msg.room); return; }
 
       if (msg.type === "locks") {
         const before = roomLocks;
@@ -1059,6 +1106,8 @@ const PAGE = String.raw`<!DOCTYPE html>
           startSpeakingMeter();
         }
         (msg.history || []).forEach(addMessage);
+        (msg.peers || []).forEach((p) => { whisperNames[p.id] = p.name; });
+        refreshWhisperList();
         if (!chatOnlyMode) {
           for (const p of msg.peers) {
             if (p.camOff !== undefined) camOffState[p.id] = p.camOff;
@@ -1105,7 +1154,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (tile) tile.classList.toggle("speaking", !!msg.on);
       }
 
-      if (msg.type === "peerjoined") joinSound();
+      if (msg.type === "peerjoined") { joinSound(); whisperNames[msg.id] = msg.name; refreshWhisperList(); }
 
       if (msg.type === "react") floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
 
@@ -1124,9 +1173,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "ice" && peers[msg.from]) {
         try { await peers[msg.from].addIceCandidate(msg.candidate); } catch {}
       }
-      if (msg.type === "left") { removeTile(msg.id); leaveSound(); }
+      if (msg.type === "left") { removeTile(msg.id); leaveSound(); delete whisperNames[msg.id]; refreshWhisperList(); }
     }
-
+    
     EMOJIS.forEach((em) => {
       const b = document.createElement("button");
       b.textContent = em;
@@ -1203,6 +1252,128 @@ const PAGE = String.raw`<!DOCTYPE html>
       };
     });
 
+    // ---- soundboard sounds, made in code ----
+    let canSound = false;
+    function playSoundId(id) {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = audioCtx;
+        const t0 = ctx.currentTime;
+        const master = ctx.createGain();
+        master.gain.value = 0.35;
+        master.connect(ctx.destination);
+        const note = (type, f1, f2, start, dur, vol) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = type;
+          o.frequency.setValueAtTime(f1, t0 + start);
+          if (f2) o.frequency.linearRampToValueAtTime(f2, t0 + start + dur);
+          g.gain.setValueAtTime(vol, t0 + start);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+          o.connect(g); g.connect(master);
+          o.start(t0 + start); o.stop(t0 + start + dur + 0.05);
+        };
+        const noise = (start, dur, vol, hp) => {
+          const len = Math.floor(ctx.sampleRate * dur);
+          const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+          const d = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+          const s = ctx.createBufferSource(); s.buffer = buf;
+          const f = ctx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = hp;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(vol, t0 + start);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+          s.connect(f); f.connect(g); g.connect(master);
+          s.start(t0 + start);
+        };
+        if (id === "airhorn") { note("sawtooth", 440, 0, 0, 0.9, 0.5); note("sawtooth", 554, 0, 0, 0.9, 0.4); note("sawtooth", 659, 0, 0, 0.9, 0.4); }
+        if (id === "applause") { for (let i = 0; i < 14; i++) noise(i * 0.12, 0.18, 0.5, 1500); }
+        if (id === "trombone") { note("sawtooth", 311, 311, 0, 0.5, 0.5); note("sawtooth", 294, 294, 0.5, 0.5, 0.5); note("sawtooth", 277, 277, 1.0, 0.5, 0.5); note("sawtooth", 262, 180, 1.5, 1.2, 0.5); }
+        if (id === "drumroll") { for (let i = 0; i < 24; i++) noise(i * 0.08, 0.09, 0.45, 200); noise(1.95, 0.5, 0.8, 100); }
+        if (id === "bell") { for (let i = 0; i < 6; i++) { note("sine", 1568, 0, i * 0.12, 0.4, 0.35); note("sine", 2093, 0, i * 0.12, 0.3, 0.2); } }
+        if (id === "laugh") { for (let i = 0; i < 5; i++) note("square", 420 - i * 20, 300 - i * 20, i * 0.2, 0.15, 0.3); }
+      } catch (e) {}
+    }
+    const soundBtn = document.getElementById("soundBtn");
+    const soundPanel = document.getElementById("soundPanel");
+    soundBtn.onclick = () => { soundPanel.style.display = soundPanel.style.display === "flex" ? "none" : "flex"; };
+    soundPanel.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        if (!canSound) return;
+        ws.send(JSON.stringify({ type: "playsound", sound: b.dataset.snd }));
+        soundPanel.style.display = "none";
+      };
+    });
+
+    // ---- private messages ----
+    const whisperTo = document.getElementById("whisperTo");
+    const whisperNames = {};
+    function refreshWhisperList() {
+      const keep = whisperTo.value;
+      whisperTo.innerHTML = "";
+      const all = document.createElement("option");
+      all.value = ""; all.textContent = "Everyone";
+      whisperTo.appendChild(all);
+      Object.keys(whisperNames).forEach((id) => {
+        const o = document.createElement("option");
+        o.value = id; o.textContent = "Only " + whisperNames[id];
+        whisperTo.appendChild(o);
+      });
+      whisperTo.value = whisperNames[keep] ? keep : "";
+    }
+    function addWhisper(m) {
+      const div = document.createElement("div");
+      div.className = "msg whisperMsg";
+      const tag = document.createElement("div");
+      tag.className = "whisperTag";
+      tag.textContent = m.fromId === myId ? "Private to " + m.to : "Private from " + m.from;
+      const who = document.createElement("b");
+      who.textContent = m.from + ": ";
+      who.style.color = m.color || colorFor(m.from);
+      const text = document.createElement("span");
+      text.textContent = m.text;
+      div.appendChild(tag); div.appendChild(who); div.appendChild(text);
+      messagesBox.appendChild(div);
+      messagesBox.scrollTop = messagesBox.scrollHeight;
+    }
+
+    // ---- chat download (hosts and mods) ----
+    document.getElementById("dlBtn").onclick = () => ws.send(JSON.stringify({ type: "downloadchat" }));
+    function saveChatFile(text, room) {
+      const blob = new Blob([text], { type: "text/plain" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "friends-call-" + room + "-chat.txt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    // ---- Hunter picks who gets the soundboard ----
+    document.getElementById("hpSoundOn").onclick = () => {
+      const n = prompt("Whose name gets the soundboard?");
+      if (n && n.trim()) ws.send(JSON.stringify({ type: "hostsoundon", name: n.trim() }));
+      hostPanel.style.display = "none";
+    };
+    document.getElementById("hpSoundOff").onclick = () => {
+      const n = prompt("Whose soundboard do you want to take away?");
+      if (n && n.trim()) ws.send(JSON.stringify({ type: "hostsoundoff", name: n.trim() }));
+      hostPanel.style.display = "none";
+    };
+
+    // ---- send chat as a private message when a person is picked ----
+    document.getElementById("chatForm").addEventListener("submit", (e) => {
+      const to = whisperTo.value;
+      if (!to) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (chatBlocked()) { showToast("Host", "Chat is turned off for you."); return; }
+      const input = document.getElementById("chatInput");
+      const text = input.value.trim();
+      if (!text) return;
+      ws.send(JSON.stringify({ type: "whisper", to, text }));
+      input.value = "";
+    }, true);
+
     let typingTimer = null, iAmTyping = false;
     document.getElementById("chatInput").addEventListener("input", () => {
       if (chatBlocked()) return;
@@ -1255,8 +1426,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     })();
   </script>
 </body>
-</html>`;
-const app = express();
+</html>`;const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const server = http.createServer(app);
@@ -1269,10 +1439,19 @@ const MAX_HISTORY = 40;
 
 // ---- saved data (survives restarts as long as your host keeps files) ----
 // mods: [{ name, code, tokens: [] }]  code is empty until that person sets it on their first join
+// sounds: names of people Hunter let use the soundboard
 const DATA_FILE = "data.json";
-let saved = { room3Code: "1201", banned: [], banLog: [], hunterTokens: [], mods: [] };
+let saved = { room3Code: "1201", banned: [], banLog: [], hunterTokens: [], mods: [], sounds: [] };
 try { saved = Object.assign(saved, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
 if (!Array.isArray(saved.mods)) saved.mods = [];
+if (!Array.isArray(saved.sounds)) saved.sounds = [];
+function hasSound(name) {
+  const n = String(name || "").trim().toLowerCase();
+  return saved.sounds.some((s) => s.toLowerCase() === n);
+}
+const CHAT_LOG = { room1: [], room2: [], room3: [] };
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const SOUND_IDS = ["airhorn", "applause", "trombone", "drumroll", "bell", "laugh"];
 function saveData() {
   try { fs.writeFileSync(DATA_FILE, JSON.stringify(saved)); } catch (e) { console.log("Could not save data.json"); }
 }
@@ -1359,6 +1538,8 @@ function removeFromRoom(ws) {
   }
 }
 wss.on("connection", (ws) => {
+  ws.color = "";
+  ws.canSound = false;
   ws.id = String(nextId++);
   ws.room = null;
   ws.chatOnly = false;
@@ -1454,12 +1635,15 @@ wss.on("connection", (ws) => {
       ws.deviceId = deviceId;
       ws.isFullHost = isFullHost;
       ws.isHost = isFullHost || isMod;
+      ws.color = COLOR_RE.test(String(msg.color || "")) ? String(msg.color) : "";
+      ws.canSound = isFullHost || hasSound(joinName);
       rooms[ws.room] = rooms[ws.room] || new Map();
       const room = rooms[ws.room];
       if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
 
       const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff }));
       send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, fullHost: ws.isFullHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
+      send(ws, { type: "soundperm", on: ws.canSound });
       room.set(ws.id, ws);
       if (newToken) send(ws, { type: "hunterToken", token: newToken });
       if (newModToken) send(ws, { type: "modToken", token: newModToken });
@@ -1472,19 +1656,77 @@ wss.on("connection", (ws) => {
       }
       broadcastRooms();
     }
-
+    
     if (msg.type === "chat" && ws.room) {
       if (!ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
       const text = String(msg.text || "").trim().slice(0, 500);
       let image = null;
       if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
       if (!text && !image) return;
-      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [] };
+      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, color: ws.color, text, image, reacts: [] };
+      CHAT_LOG[ws.room].push({ at: Date.now(), name: ws.name, text: text || "[picture]" });
+      if (CHAT_LOG[ws.room].length > 500) CHAT_LOG[ws.room].shift();
       history[ws.room].push(entry);
       if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
       typers[ws.room].delete(ws.id);
       for (const p of roomMembers(ws.room)) send(p, { ...entry, fromId: ws.id });
       broadcastTyping(ws.room);
+    }
+
+    // change your name color
+    if (msg.type === "setcolor" && ws.room) {
+      if (COLOR_RE.test(String(msg.color || ""))) ws.color = String(msg.color);
+      else ws.color = "";
+    }
+
+    // private message to one person in the same room
+    if (msg.type === "whisper" && ws.room) {
+      if (!ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
+      const text = String(msg.text || "").trim().slice(0, 500);
+      if (!text) return;
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.to));
+      if (!target || target.id === ws.id) return;
+      const out = { type: "whisper", fromId: ws.id, from: ws.name, to: target.name, color: ws.color, text };
+      send(target, out);
+      send(ws, out);
+    }
+
+    // chat download: hosts and mods only
+    if (msg.type === "downloadchat" && ws.room && ws.isHost) {
+      const lines = CHAT_LOG[ws.room].map((m) => "[" + new Date(m.at).toLocaleString("en-US", { timeZone: "America/Denver" }) + "] " + m.name + ": " + m.text);
+      send(ws, { type: "chatlog", room: ws.room, text: lines.length ? lines.join("\n") : "No messages yet." });
+    }
+
+    // soundboard: only people Hunter switched on
+    if (msg.type === "playsound" && ws.room && !ws.chatOnly) {
+      if (!ws.canSound) return;
+      if (!SOUND_IDS.includes(msg.sound)) return;
+      const now = Date.now();
+      if (ws.lastSound && now - ws.lastSound < 3000) return;
+      ws.lastSound = now;
+      for (const p of roomMembers(ws.room)) send(p, { type: "playsound", sound: msg.sound, from: ws.name });
+    }
+
+    // Hunter picks who can use the soundboard
+    if (msg.type === "hostsoundon" && ws.room && ws.isFullHost) {
+      const name = String(msg.name || "").trim().slice(0, 30);
+      if (!name) return;
+      if (!hasSound(name)) { saved.sounds.push(name); saveData(); }
+      VALID_ROOMS.forEach((r) => roomMembers(r).forEach((p) => {
+        if (p.name && p.name.toLowerCase() === name.toLowerCase()) { p.canSound = true; send(p, { type: "soundperm", on: true }); }
+      }));
+      send(ws, { type: "modnotice", text: name + " can use the soundboard now." });
+    }
+
+    if (msg.type === "hostsoundoff" && ws.room && ws.isFullHost) {
+      const name = String(msg.name || "").trim().toLowerCase();
+      const idx = saved.sounds.findIndex((s) => s.toLowerCase() === name);
+      if (idx !== -1) saved.sounds.splice(idx, 1);
+      saveData();
+      VALID_ROOMS.forEach((r) => roomMembers(r).forEach((p) => {
+        if (p.name && p.name.toLowerCase() === name && !p.isFullHost) { p.canSound = false; send(p, { type: "soundperm", on: false }); }
+      }));
+      send(ws, { type: "modnotice", text: String(msg.name || "").trim() + " can't use the soundboard anymore." });
     }
 
     if (msg.type === "msgreact" && ws.room) {
