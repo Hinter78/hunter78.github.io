@@ -1,4 +1,3 @@
-// ===== START OF BOX 1: paste this over your whole old file =====
 const express = require("express");
 const http = require("http");
 const fs = require("fs");
@@ -62,8 +61,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
     .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; min-height: 200px; }
-    .tile video { width: 100%; height: 100%; object-fit: cover; }
-    .tile.mirror video { transform: scaleX(-1); }
+    .tile video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
     .tile .avatar { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #1c1f2e; }
     .tile.camoff .avatar { display: flex; }
     .avatar div { width: 96px; height: 96px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: bold; color: #fff; }
@@ -74,7 +72,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     .thumbWrap { position: relative; width: 64px; height: 48px; }
     .thumb { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; cursor: pointer; }
     #bgPanel .thumbX { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: #d9435a; color: #fff; font-size: 11px; line-height: 1; }
-        .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
+    .leavingBadge { display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(217, 67, 90, .92); color: #fff; padding: 4px 14px; border-radius: 14px; font-size: 14px; font-weight: bold; z-index: 3; }
     .tile.leaving .leavingBadge { display: block; }
     .tile.leaving video { opacity: .55; }
     .float { position: absolute; bottom: 40px; font-size: 44px; pointer-events: none; animation: floatUp 2.4s ease-out forwards; z-index: 10; }
@@ -126,7 +124,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     #callLights { position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 5; display: flex; justify-content: space-around; align-items: flex-start; pointer-events: none; }
     #callLights::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; background: #0b3d1e; }
     #main { position: relative; }
-    #countdown { display: none !important; position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; background: repeating-linear-gradient(45deg, #c8283c 0, #c8283c 12px, #ffffff 12px, #ffffff 24px); color: #0f4d2b; padding: 6px 20px; border-radius: 16px; border: 3px solid #0f4d2b; font-size: 15px; font-weight: bold; text-shadow: 0 0 4px #fff, 0 0 6px #fff; pointer-events: none; white-space: nowrap; animation: countGlow 2.4s ease-in-out infinite; }
+    #countdown { display: block; position: absolute; top: 42px; left: 50%; transform: translateX(-50%); z-index: 6; background: repeating-linear-gradient(45deg, #c8283c 0, #c8283c 12px, #ffffff 12px, #ffffff 24px); color: #0f4d2b; padding: 6px 20px; border-radius: 16px; border: 3px solid #0f4d2b; font-size: 15px; font-weight: bold; text-shadow: 0 0 4px #fff, 0 0 6px #fff; pointer-events: none; white-space: nowrap; animation: countGlow 2.4s ease-in-out infinite; }
     @keyframes countGlow { 0%, 100% { box-shadow: 0 0 10px #ffd23b, 0 0 18px rgba(255, 210, 59, .5); } 50% { box-shadow: 0 0 20px #ffd23b, 0 0 34px rgba(255, 210, 59, .9); } }
     #santaBanner { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; background: rgba(10, 16, 40, .92); color: #fff; border: 3px solid #ffd23b; border-radius: 18px; padding: 24px 36px; font-size: 26px; font-weight: bold; text-align: center; box-shadow: 0 0 30px #ffd23b; pointer-events: none; }
     #announceBanner { display: none; position: absolute; top: 90px; left: 50%; transform: translateX(-50%); z-index: 22; max-width: 80%; background: linear-gradient(135deg, #c8283c, #0f4d2b); color: #fff; border: 3px solid #ffd23b; border-radius: 16px; padding: 16px 28px; font-size: 22px; font-weight: bold; text-align: center; box-shadow: 0 0 26px #ffd23b; pointer-events: none; }
@@ -223,7 +221,6 @@ const PAGE = String.raw`<!DOCTYPE html>
         </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
-        <button id="mirrorBtn">Mirror: on</button>
         <button id="bgBtn">Background</button>
         <button id="share">Share screen</button>
         <button id="react">React</button>
@@ -244,7 +241,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
-    <script>
+  <script>
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
@@ -425,7 +422,6 @@ const PAGE = String.raw`<!DOCTYPE html>
     let isHost = false, isFullHost = false;
     let hostForced = { mute: false, cam: false, share: false, chat: false };
     let roomLocks = { mute: false, cam: false, share: false, chat: false };
-    let mirrorOn = true;
     const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
     let audioCtx = null;
@@ -517,7 +513,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       const v = tile.querySelector("video");
       v.srcObject = stream;
       v.muted = !!muted;
-      tile.querySelector(".label").textContent = "\u{1F385} " + name;
+      tile.querySelector(".label").textContent = name;
       const letter = tile.querySelector(".avatar div");
       const baseName = name.replace(" (you)", "").replace("You (sharing screen)", myName);
       letter.textContent = (baseName.trim()[0] || "?").toUpperCase();
@@ -525,7 +521,6 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (camOff !== undefined) camOffState[id] = camOff;
       tile.classList.toggle("camoff", !!camOffState[id]);
       tile.classList.toggle("muted", !!micMutedState[id]);
-      if (id === "me") tile.classList.toggle("mirror", mirrorOn && !screenStream);
     }
 
     function removeTile(id) {
@@ -758,14 +753,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       renderGallery();
     };
 
-    // mirror button: flips only YOUR own preview, other people still see you the normal way round
-    document.getElementById("mirrorBtn").onclick = (e) => {
-      mirrorOn = !mirrorOn;
-      e.target.textContent = mirrorOn ? "Mirror: on" : "Mirror: off";
-      const t = document.getElementById("tile-me");
-      if (t) t.classList.toggle("mirror", mirrorOn && !screenStream);
-    };
-        const msgEls = {};
+    const msgEls = {};
     function addMessage(m) {
       const div = document.createElement("div");
       div.className = "msg";
@@ -897,8 +885,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         el.appendChild(line);
       });
     }
-
-    function applyForce(action, on) {
+        function applyForce(action, on) {
       hostForced[action] = on;
       if (action === "mute" && rawStream) {
         const t = rawStream.getAudioTracks()[0];
@@ -981,7 +968,8 @@ const PAGE = String.raw`<!DOCTYPE html>
         opts.appendChild(btn);
       });
     }
-        async function onServerMessage(event) {
+
+    async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") { showRoomList(msg.rooms); return; }
@@ -1138,7 +1126,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       }
       if (msg.type === "left") { removeTile(msg.id); leaveSound(); }
     }
-        EMOJIS.forEach((em) => {
+
+    EMOJIS.forEach((em) => {
       const b = document.createElement("button");
       b.textContent = em;
       b.onclick = () => { ws.send(JSON.stringify({ type: "react", emoji: em })); picker.style.display = "none"; };
@@ -1267,8 +1256,6 @@ const PAGE = String.raw`<!DOCTYPE html>
   </script>
 </body>
 </html>`;
-
-// ===== END OF BOX 1: now paste Box 2 directly below this line =====
 const app = express();
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
@@ -1686,4 +1673,3 @@ setInterval(() => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log("Running on port " + PORT));
-// ===== FILE END =====
