@@ -148,6 +148,12 @@ const PAGE = String.raw`<!DOCTYPE html>
     #colorPanel input[type=color] { width: 120px; height: 56px; border: none; padding: 0; background: transparent; cursor: pointer; }
     #colorPanel .swatches { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 200px; }
     #colorPanel .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border); padding: 0; cursor: pointer; }
+       .goldText { background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; animation: goldSweep 2.2s linear infinite; font-weight: bold; }
+    .goldBg { background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b) !important; background-size: 200% 100%; animation: goldSweep 2.2s linear infinite; box-shadow: 0 0 14px #ffd700; }
+    @keyframes goldSweep { 0% { background-position: 0% 0; } 100% { background-position: 200% 0; } }
+    #colorPanel .goldBtn { font-size: 14px; padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer; color: #3a2a00; font-weight: bold; background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b); background-size: 200% 100%; animation: goldSweep 2.2s linear infinite; display: none; }
+    body.isHost #colorPanel .goldBtn { display: block; }
+    #colorWheel { width: 180px; height: 180px; border-radius: 50%; cursor: crosshair; touch-action: none; }
     #colorPanel button.reset { font-size: 14px; padding: 6px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #controls button.accented { background: var(--accent); color: #fff; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
@@ -231,9 +237,12 @@ const PAGE = String.raw`<!DOCTYPE html>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
                 <div id="colorPanel">
-          <input type="color" id="colorInput" value="#5b6cff">
-          <div class="swatches" id="colorSwatches"></div>
+                <div id="colorPanel">
+          <canvas id="colorWheel" width="180" height="180"></canvas>
+          <input type="range" id="colorLight" min="20" max="80" value="50" style="width:180px">
+          <button class="goldBtn" id="goldBtn">Gold</button>
           <button class="reset" id="colorReset">Reset color</button>
+        </div>
         </div>
         <button id="colorBtn">Color</button>
         <button id="bgBtn">Background</button>
@@ -536,6 +545,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (camOff !== undefined) camOffState[id] = camOff;
       tile.classList.toggle("camoff", !!camOffState[id]);
       tile.classList.toggle("muted", !!micMutedState[id]);
+            applyAvatarColor(id, nameColors[id]);
     }
 
     function removeTile(id) {
@@ -774,7 +784,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       div.className = "msg";
       const who = document.createElement("b");
       who.textContent = m.name + ": ";
-      who.style.color = colorFor(m.name);
+            applyNameColor(who, m.color);
+      if (!m.color) who.style.color = colorFor(m.name);
       const text = document.createElement("span");
       text.textContent = m.text || "";
       let pic = null;
@@ -1072,12 +1083,14 @@ const PAGE = String.raw`<!DOCTYPE html>
           ws.send(JSON.stringify({ type: "camstate", off: true }));
           ws.send(JSON.stringify({ type: "micstate", off: true }));
           startSpeakingMeter();
+                    if (window.__getMyColor && window.__getMyColor()) { setPersonColor("me", window.__getMyColor()); ws.send(JSON.stringify({ type: "setcolor", color: window.__getMyColor() })); }
         }
         (msg.history || []).forEach(addMessage);
         if (!chatOnlyMode) {
           for (const p of msg.peers) {
             if (p.camOff !== undefined) camOffState[p.id] = p.camOff;
             micMutedState[p.id] = p.micOff !== false;
+                        if (p.color) nameColors[p.id] = p.color;
             const pc = makePeer(p.id, p.name);
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
@@ -1120,6 +1133,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (tile) tile.classList.toggle("speaking", !!msg.on);
       }
 
+           if (msg.type === "setcolor") { setPersonColor(msg.id, msg.color); return; }
       if (msg.type === "peerjoined") joinSound();
 
       if (msg.type === "react") floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
@@ -1258,55 +1272,117 @@ const PAGE = String.raw`<!DOCTYPE html>
     window.addEventListener("beforeunload", () => { if (ws) ws.close(); });
     
     // ---- color picker: saved with Remember me, same as your name ----
-    (function colorPicker() {
-      const DEFAULT = "#5b6cff";
-      const SWATCHES = ["#5b6cff", "#c8283c", "#0f9d58", "#f4a300", "#e91e8c", "#00acc1", "#8e44ad", "#ff6f3c"];
+       // ---- color wheel: saved with Remember me, shown to everyone ----
+    const nameColors = {};
+    function applyNameColor(el, color) {
+      el.classList.remove("goldText");
+      el.style.color = "";
+      if (color === "gold") el.classList.add("goldText");
+      else if (color) el.style.color = color;
+    }
+    function applyAvatarColor(id, color) {
+      const tile = document.getElementById("tile-" + id);
+      if (!tile) return;
+      const circle = tile.querySelector(".avatar div");
+      if (!circle) return;
+      circle.classList.remove("goldBg");
+      if (color === "gold") { circle.style.background = ""; circle.classList.add("goldBg"); }
+      else if (color) circle.style.background = color;
+    }
+    function setPersonColor(id, color) {
+      nameColors[id] = color || "";
+      applyAvatarColor(id, color);
+    }
+    (function colorWheel() {
       const panel = document.getElementById("colorPanel");
-      const input = document.getElementById("colorInput");
-      const swatchBox = document.getElementById("colorSwatches");
+      const wheel = document.getElementById("colorWheel");
+      const light = document.getElementById("colorLight");
       const btn = document.getElementById("colorBtn");
-      let currentColor = null;
+      const ctx = wheel.getContext("2d");
+      const R = 90;
+      let hue = 0, sat = 100, myColor = "";
 
-      function showColor(c) {
-        currentColor = c;
-        document.documentElement.style.setProperty("--accent", c);
-        input.value = c;
-        btn.style.background = c;
-        btn.style.color = "#fff";
+      function drawWheel() {
+        const img = ctx.createImageData(180, 180);
+        const l = Number(light.value);
+        for (let y = 0; y < 180; y++) {
+          for (let x = 0; x < 180; x++) {
+            const dx = x - R, dy = y - R;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const i = (y * 180 + x) * 4;
+            if (dist > R) { img.data[i + 3] = 0; continue; }
+            const h = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+            const s = (dist / R) * 100;
+            const rgb = hslToRgb(h, s, l);
+            img.data[i] = rgb[0]; img.data[i + 1] = rgb[1]; img.data[i + 2] = rgb[2]; img.data[i + 3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
       }
-      function applyColor(c) {
-        showColor(c);
-        // if Remember me is already on, save right away
-        if (rememberBox.checked) localStorage.setItem("accentColor", c);
+      function hslToRgb(h, s, l) {
+        s /= 100; l /= 100;
+        const k = (n) => (n + h / 30) % 12;
+        const a = s * Math.min(l, 1 - l);
+        const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+        return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+      }
+      function toHex(rgb) {
+        return "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
       }
 
-      SWATCHES.forEach((c) => {
-        const s = document.createElement("button");
-        s.className = "swatch";
-        s.style.background = c;
-        s.title = c;
-        s.onclick = () => applyColor(c);
-        swatchBox.appendChild(s);
-      });
+      function chooseColor(c, save) {
+        myColor = c;
+        if (c === "gold") {
+          document.documentElement.style.setProperty("--accent", "#ffd700");
+          btn.style.background = "linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b)";
+          btn.style.color = "#3a2a00";
+        } else if (c) {
+          document.documentElement.style.setProperty("--accent", c);
+          btn.style.background = c;
+          btn.style.color = "#fff";
+        } else {
+          document.documentElement.style.removeProperty("--accent");
+          btn.style.background = "";
+          btn.style.color = "";
+        }
+        if (typeof myId !== "undefined" && myId) setPersonColor("me", c);
+        if (typeof ws !== "undefined" && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "setcolor", color: c }));
+        if (save) {
+          if (rememberBox.checked && c) localStorage.setItem("accentColor", c);
+          else if (!c) localStorage.removeItem("accentColor");
+        }
+      }
+      window.__chooseColor = chooseColor;
+      window.__getMyColor = () => myColor;
 
-      input.addEventListener("input", () => applyColor(input.value));
-      document.getElementById("colorReset").onclick = () => {
-        currentColor = null;
-        localStorage.removeItem("accentColor");
-        document.documentElement.style.removeProperty("--accent");
-        input.value = DEFAULT;
-        btn.style.background = "";
-        btn.style.color = "";
-      };
+      function pickAt(e) {
+        const rect = wheel.getBoundingClientRect();
+        const x = (e.clientX - rect.left) * (180 / rect.width);
+        const y = (e.clientY - rect.top) * (180 / rect.height);
+        const dx = x - R, dy = y - R;
+        if (Math.sqrt(dx * dx + dy * dy) > R) return;
+        const px = ctx.getImageData(Math.max(0, Math.min(179, Math.round(x))), Math.max(0, Math.min(179, Math.round(y))), 1, 1).data;
+        chooseColor(toHex([px[0], px[1], px[2]]), true);
+      }
+      let dragging = false;
+      wheel.addEventListener("pointerdown", (e) => { dragging = true; pickAt(e); });
+      wheel.addEventListener("pointermove", (e) => { if (dragging) pickAt(e); });
+      window.addEventListener("pointerup", () => { dragging = false; });
+      light.addEventListener("input", drawWheel);
+
+      document.getElementById("goldBtn").onclick = () => chooseColor("gold", true);
+      document.getElementById("colorReset").onclick = () => chooseColor("", true);
       btn.onclick = () => { panel.style.display = panel.style.display === "flex" ? "none" : "flex"; };
 
-      // bring back the saved color when the page opens (it only exists if Remember me was on)
+      drawWheel();
+
+      // bring back the saved color when the page opens (only exists if Remember me was on)
       const savedColor = localStorage.getItem("accentColor");
-      if (savedColor) showColor(savedColor);
+      if (savedColor) chooseColor(savedColor, false);
 
       // when you join: Remember me checked saves the color, unchecked forgets it
       function syncSavedColor() {
-        if (rememberBox.checked && currentColor) localStorage.setItem("accentColor", currentColor);
+        if (rememberBox.checked && myColor) localStorage.setItem("accentColor", myColor);
         else if (!rememberBox.checked) localStorage.removeItem("accentColor");
       }
       document.getElementById("go").addEventListener("click", syncSavedColor);
@@ -1439,6 +1515,7 @@ wss.on("connection", (ws) => {
   ws.deviceId = "";
   ws.camOff = true;
   ws.micOff = true;
+    ws.color = "";
   ws.forced = { mute: false, cam: false, share: false, chat: false };
   ws.isAlive = true;
   ws.on("pong", () => { ws.isAlive = true; });
@@ -1530,7 +1607,7 @@ wss.on("connection", (ws) => {
       const room = rooms[ws.room];
       if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
 
-      const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff }));
+            const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff, color: p.color }));
       send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, fullHost: ws.isFullHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
       room.set(ws.id, ws);
       if (newToken) send(ws, { type: "hunterToken", token: newToken });
@@ -1551,7 +1628,7 @@ wss.on("connection", (ws) => {
       let image = null;
       if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
       if (!text && !image) return;
-      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [] };
+            const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [], color: ws.color || "" };
       history[ws.room].push(entry);
       if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
       typers[ws.room].delete(ws.id);
@@ -1583,6 +1660,16 @@ wss.on("connection", (ws) => {
       }
     }
 
+        // color: everyone is told your name color. Gold is only allowed for Hunter and mods.
+    if (msg.type === "setcolor" && ws.room && !ws.chatOnly) {
+      let c = String(msg.color || "").slice(0, 10);
+      if (c === "gold") { if (!ws.isHost) return; }
+      else if (!/^#[0-9a-fA-F]{6}$/.test(c)) return;
+      ws.color = c;
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "setcolor", id: ws.id, color: c });
+      }
+    }
     // mute icon: everyone is told when you mute or unmute
     if (msg.type === "micstate" && ws.room && !ws.chatOnly) {
       ws.micOff = !!msg.off;
