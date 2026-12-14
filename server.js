@@ -242,7 +242,6 @@ const PAGE = String.raw`<!DOCTYPE html>
           <button class="goldBtn" id="goldBtn">Gold</button>
           <button class="reset" id="colorReset">Reset color</button>
         </div>
-        </div>
         <button id="colorBtn">Color</button>
         <button id="bgBtn">Background</button>
         <button id="share">Share screen</button>
