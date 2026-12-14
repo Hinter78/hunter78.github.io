@@ -142,14 +142,17 @@ const PAGE = String.raw`<!DOCTYPE html>
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
         :root { --accent: #5b6cff; }
-    #chatForm button { background: var(--accent); }
+        #chatForm button { background: #5b6cff; }
     #pollBox .opt .fill { background: var(--accent); opacity: .45; }
     #colorPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; }
     #colorPanel input[type=color] { width: 120px; height: 56px; border: none; padding: 0; background: transparent; cursor: pointer; }
     #colorPanel .swatches { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 200px; }
     #colorPanel .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border); padding: 0; cursor: pointer; }
        .goldText { background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; animation: goldSweep 2.2s linear infinite; font-weight: bold; }
-    .goldBg { background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b) !important; background-size: 200% 100%; animation: goldSweep 2.2s linear infinite; box-shadow: 0 0 14px #ffd700; }
+           .goldBg { position: relative; overflow: hidden; background: radial-gradient(circle at 30% 30%, #fff6b0 0%, #ffd700 35%, #b8860b 100%) !important; box-shadow: 0 0 18px #ffd700, inset 0 0 12px rgba(255,255,255,.4); animation: goldPulse 2s ease-in-out infinite; }
+    .goldBg::after { content: ""; position: absolute; top: -20%; left: -60%; width: 40%; height: 140%; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.85), rgba(255,255,255,0)); transform: skewX(-20deg); animation: goldGlint 2.2s ease-in-out infinite; }
+    @keyframes goldGlint { 0% { left: -60%; } 60%, 100% { left: 130%; } }
+    @keyframes goldPulse { 0%, 100% { box-shadow: 0 0 12px #ffd700, inset 0 0 10px rgba(255,255,255,.3); } 50% { box-shadow: 0 0 26px #fff3a0, inset 0 0 16px rgba(255,255,255,.6); } }
     @keyframes goldSweep { 0% { background-position: 0% 0; } 100% { background-position: 200% 0; } }
     #colorPanel .goldBtn { font-size: 14px; padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer; color: #3a2a00; font-weight: bold; background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b); background-size: 200% 100%; animation: goldSweep 2.2s linear infinite; display: none; }
     body.isHost #colorPanel .goldBtn { display: block; }
