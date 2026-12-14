@@ -141,6 +141,15 @@ const PAGE = String.raw`<!DOCTYPE html>
     #bannedList .row button { font-size: 12px; padding: 3px 8px; }
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
+        :root { --accent: #5b6cff; }
+    #chatForm button { background: var(--accent); }
+    #pollBox .opt .fill { background: var(--accent); opacity: .45; }
+    #colorPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; }
+    #colorPanel input[type=color] { width: 120px; height: 56px; border: none; padding: 0; background: transparent; cursor: pointer; }
+    #colorPanel .swatches { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 200px; }
+    #colorPanel .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border); padding: 0; cursor: pointer; }
+    #colorPanel button.reset { font-size: 14px; padding: 6px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
+    #controls button.accented { background: var(--accent); color: #fff; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
   </style>
 </head>
@@ -221,6 +230,12 @@ const PAGE = String.raw`<!DOCTYPE html>
         </div>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
+                <div id="colorPanel">
+          <input type="color" id="colorInput" value="#5b6cff">
+          <div class="swatches" id="colorSwatches"></div>
+          <button class="reset" id="colorReset">Reset color</button>
+        </div>
+        <button id="colorBtn">Color</button>
         <button id="bgBtn">Background</button>
         <button id="share">Share screen</button>
         <button id="react">React</button>
@@ -1241,6 +1256,63 @@ const PAGE = String.raw`<!DOCTYPE html>
     };
     document.getElementById("hostClose").onclick = () => { hostPanel.style.display = "none"; };
     window.addEventListener("beforeunload", () => { if (ws) ws.close(); });
+    
+    // ---- color picker: saved with Remember me, same as your name ----
+    (function colorPicker() {
+      const DEFAULT = "#5b6cff";
+      const SWATCHES = ["#5b6cff", "#c8283c", "#0f9d58", "#f4a300", "#e91e8c", "#00acc1", "#8e44ad", "#ff6f3c"];
+      const panel = document.getElementById("colorPanel");
+      const input = document.getElementById("colorInput");
+      const swatchBox = document.getElementById("colorSwatches");
+      const btn = document.getElementById("colorBtn");
+      let currentColor = null;
+
+      function showColor(c) {
+        currentColor = c;
+        document.documentElement.style.setProperty("--accent", c);
+        input.value = c;
+        btn.style.background = c;
+        btn.style.color = "#fff";
+      }
+      function applyColor(c) {
+        showColor(c);
+        // if Remember me is already on, save right away
+        if (rememberBox.checked) localStorage.setItem("accentColor", c);
+      }
+
+      SWATCHES.forEach((c) => {
+        const s = document.createElement("button");
+        s.className = "swatch";
+        s.style.background = c;
+        s.title = c;
+        s.onclick = () => applyColor(c);
+        swatchBox.appendChild(s);
+      });
+
+      input.addEventListener("input", () => applyColor(input.value));
+      document.getElementById("colorReset").onclick = () => {
+        currentColor = null;
+        localStorage.removeItem("accentColor");
+        document.documentElement.style.removeProperty("--accent");
+        input.value = DEFAULT;
+        btn.style.background = "";
+        btn.style.color = "";
+      };
+      btn.onclick = () => { panel.style.display = panel.style.display === "flex" ? "none" : "flex"; };
+
+      // bring back the saved color when the page opens (it only exists if Remember me was on)
+      const savedColor = localStorage.getItem("accentColor");
+      if (savedColor) showColor(savedColor);
+
+      // when you join: Remember me checked saves the color, unchecked forgets it
+      function syncSavedColor() {
+        if (rememberBox.checked && currentColor) localStorage.setItem("accentColor", currentColor);
+        else if (!rememberBox.checked) localStorage.removeItem("accentColor");
+      }
+      document.getElementById("go").addEventListener("click", syncSavedColor);
+      document.getElementById("chatOnly").addEventListener("click", syncSavedColor);
+      rememberBox.addEventListener("change", syncSavedColor);
+    })();
 
     (function watchRooms() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
