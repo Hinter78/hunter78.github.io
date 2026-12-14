@@ -237,7 +237,6 @@ const PAGE = String.raw`<!DOCTYPE html>
         <button id="mute">Mute</button>
         <button id="cam">Camera off</button>
                 <div id="colorPanel">
-                <div id="colorPanel">
           <canvas id="colorWheel" width="180" height="180"></canvas>
           <input type="range" id="colorLight" min="20" max="80" value="50" style="width:180px">
           <button class="goldBtn" id="goldBtn">Gold</button>
