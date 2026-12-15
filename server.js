@@ -2170,3 +2170,14 @@ const PAGE = String.raw`<!DOCTYPE html>
   <​/script>
 <​/body>
 <​/html>`;
+app.get("/", (req, res) => res.type("html").send(PAGE));
+
+const PORT = process.env.PORT || 3000;
+setupDatabase()
+  .then(() => {
+    server.listen(PORT, () => console.log("Running on port " + PORT));
+  })
+  .catch((e) => {
+    console.log("Database setup failed:", e.message);
+    process.exit(1);
+  });
