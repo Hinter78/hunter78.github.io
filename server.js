@@ -979,8 +979,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     $("showLogin").onclick = () => showOnly("login");
     $("suToLogin").onclick = () => showOnly("login");
     $("liToSignup").onclick = () => showOnly("signup");
-    $("suBack").onclick = () => showOnly("welcome");
-    $("liBack").onclick = () => showOnly("welcome");
+    $("suBack").onclick = () => /api/me;
+    $("liBack").onclick = () => /api/me;
     function wireEye(btnId, inputId) {
       $(btnId).onclick = () => {
         const i = $(inputId);
