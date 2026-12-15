@@ -1,20 +1,666 @@
 const express = require("express");
 const http = require("http");
 const fs = require("fs");
+const path = require("path");
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const { Pool } = require("pg");
 const { WebSocketServer } = require("ws");
 
+// ---- secrets now live in Render, not in this file ----
+const HUNTER_CODE = process.env.OWNER_CODE || "";
+const DEFAULT_ROOM3 = process.env.ROOM3_CODE || "1201";
+
+// ---- database ----
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes("render.com") ? { rejectUnauthorized: false } : false
+});
+
+async function setupDatabase() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      username TEXT NOT NULL,
+      username_lower TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      birthday DATE NOT NULL,
+      email TEXT,
+      bio TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'online',
+      account_status TEXT NOT NULL DEFAULT 'active',
+      auto_connect BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_seen TIMESTAMPTZ
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id SERIAL PRIMARY KEY,
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      detail TEXT,
+      at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+}
+
+// ---- small helpers ----
+function hashToken(t) { return crypto.createHash("sha256").update(t).digest("hex"); }
+
+function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || "").split(";").forEach((p) => {
+    const i = p.indexOf("=");
+    if (i > -1) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+
+function setSessionCookie(res, token) {
+  const maxAge = 60 * 60 * 24 * 60;
+  res.setHeader("Set-Cookie", "fc_session=" + token + "; HttpOnly; Path=/; SameSite=Lax; Max-Age=" + maxAge + (process.env.NODE_ENV === "production" || process.env.RENDER ? "; Secure" : ""));
+}
+function clearSessionCookie(res) {
+  res.setHeader("Set-Cookie", "fc_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0");
+}
+
+async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString("hex");
+  await pool.query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, NOW() + INTERVAL '60 days')", [hashToken(token), userId]);
+  return token;
+}
+
+async function userFromRequest(req) {
+  const token = parseCookies(req).fc_session;
+  if (!token) return null;
+  const r = await pool.query(
+    "SELECT u.id, u.username, u.birthday, u.email, u.bio, u.status, u.account_status, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > NOW()",
+    [hashToken(token)]
+  );
+  const u = r.rows[0];
+  if (!u || u.account_status === "banned") return null;
+  return u;
+}
+
+function publicUser(u) {
+  return { id: u.id, username: u.username, bio: u.bio, status: u.status, createdAt: u.created_at };
+}
+
+async function audit(actor, action, detail) {
+  try { await pool.query("INSERT INTO audit_log (actor, action, detail) VALUES ($1, $2, $3)", [actor, action, detail || ""]); } catch (e) {}
+}
+
+// ---- simple limit so nobody can guess passwords fast ----
+const attempts = new Map();
+function tooManyAttempts(key) {
+  const now = Date.now();
+  const list = (attempts.get(key) || []).filter((t) => now - t < 15 * 60 * 1000);
+  attempts.set(key, list);
+  return list.length >= 10;
+}
+function noteAttempt(key) {
+  const list = attempts.get(key) || [];
+  list.push(Date.now());
+  attempts.set(key, list);
+}
+
+// ---- the web app and account routes ----
+const app = express();
+app.use(express.json({ limit: "100kb" }));
+
+// your logo, served from the top folder next to server.js
+app.get("/logo.png", (req, res) => {
+  const file = path.join(__dirname, "278EC0F3-6F36-44B7-A150-2277A21DB08D.png");
+  if (fs.existsSync(file)) res.sendFile(file); else res.status(404).end();
+});
+
+app.get("/api/username-check", async (req, res) => {
+  const name = String(req.query.name || "").trim();
+  if (!/^[A-Za-z0-9_.-]{3,20}$/.test(name)) return res.json({ ok: false, reason: "Use 3 to 20 letters, numbers, dots, dashes, or underscores." });
+  try {
+    const r = await pool.query("SELECT 1 FROM users WHERE username_lower = $1", [name.toLowerCase()]);
+    res.json({ ok: r.rowCount === 0, reason: r.rowCount ? "That name is taken." : "" });
+  } catch (e) { res.status(500).json({ ok: false, reason: "Try again in a moment." }); }
+});
+
+app.post("/api/signup", async (req, res) => {
+  try {
+    const username = String((req.body && req.body.username) || "").trim();
+    const password = String((req.body && req.body.password) || "");
+    const birthday = String((req.body && req.body.birthday) || "");
+    const emailRaw = String((req.body && req.body.email) || "").trim();
+    if (!/^[A-Za-z0-9_.-]{3,20}$/.test(username)) return res.status(400).json({ error: "Username must be 3 to 20 letters, numbers, dots, dashes, or underscores." });
+    if (password.length < 8 || password.length > 100) return res.status(400).json({ error: "Password must be at least 8 characters." });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday) || isNaN(Date.parse(birthday))) return res.status(400).json({ error: "Please enter your birthday." });
+    const bd = new Date(birthday);
+    if (bd > new Date() || bd.getFullYear() < 1900) return res.status(400).json({ error: "That birthday does not look right." });
+    let email = null;
+    if (emailRaw) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw) || emailRaw.length > 200) return res.status(400).json({ error: "That email address does not look right." });
+      email = emailRaw;
+    }
+    if (username.toLowerCase() === "hunter" && !HUNTER_CODE) return res.status(400).json({ error: "That name is reserved." });
+    const hash = await bcrypt.hash(password, 12);
+    let user;
+    try {
+      const r = await pool.query(
+        "INSERT INTO users (username, username_lower, password_hash, birthday, email) VALUES ($1, $2, $3, $4, $5) RETURNING id, username, bio, status, created_at",
+        [username, username.toLowerCase(), hash, birthday, email]
+      );
+      user = r.rows[0];
+    } catch (e) {
+      if (e.code === "23505") return res.status(400).json({ error: "That name is taken." });
+      throw e;
+    }
+    const token = await createSession(user.id);
+    setSessionCookie(res, token);
+    audit(username, "signup", "");
+    res.json({ user: publicUser(user) });
+  } catch (e) {
+    console.log("signup error", e.message);
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+});
+
+app.post("/api/login", async (req, res) => {
+  try {
+    const username = String((req.body && req.body.username) || "").trim();
+    const password = String((req.body && req.body.password) || "");
+    const key = (req.ip || "") + "|" + username.toLowerCase();
+    if (tooManyAttempts(key)) return res.status(429).json({ error: "Too many tries. Please wait 15 minutes." });
+    const r = await pool.query("SELECT * FROM users WHERE username_lower = $1", [username.toLowerCase()]);
+    const u = r.rows[0];
+    const ok = u ? await bcrypt.compare(password, u.password_hash) : false;
+    if (!u || !ok) { noteAttempt(key); return res.status(400).json({ error: "Wrong username or password." }); }
+    if (u.account_status === "banned") return res.status(403).json({ error: "This account has been banned." });
+    const token = await createSession(u.id);
+    setSessionCookie(res, token);
+    res.json({ user: publicUser(u) });
+  } catch (e) {
+    console.log("login error", e.message);
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+});
+
+app.post("/api/logout", async (req, res) => {
+  const token = parseCookies(req).fc_session;
+  if (token) { try { await pool.query("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]); } catch (e) {} }
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.get("/api/me", async (req, res) => {
+  try {
+    const u = await userFromRequest(req);
+    if (!u) return res.json({ user: null });
+    res.json({ user: publicUser(u) });
+  } catch (e) { res.json({ user: null }); }
+});
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
+
+const VALID_ROOMS = ["room1", "room2", "room3"];
+const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
+const MAX_HISTORY = 40;
+
+// ---- saved call settings (bans, mods, Room 3 password) ----
+const DATA_FILE = "data.json";
+let saved = { room3Code: DEFAULT_ROOM3, banned: [], banLog: [], hunterTokens: [], mods: [] };
+try { saved = Object.assign(saved, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
+if (!Array.isArray(saved.mods)) saved.mods = [];
+function saveData() {
+  try { fs.writeFileSync(DATA_FILE, JSON.stringify(saved)); } catch (e) { console.log("Could not save data.json"); }
+}
+function findMod(name) {
+  const n = String(name || "").trim().toLowerCase();
+  return saved.mods.find((m) => m.name.toLowerCase() === n) || null;
+}
+
+const rooms = {};
+const history = { room1: [], room2: [], room3: [] };
+const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
+const newLocks = () => ({ mute: false, cam: false, share: false, chat: false });
+const roomLocks = { room1: newLocks(), room2: newLocks(), room3: newLocks() };
+const roomStart = { room1: null, room2: null, room3: null };
+const polls = { room1: null, room2: null, room3: null };
+const watchers = new Set();
+let nextId = 1;
+let nextMsgId = 1;
+
+function send(ws, obj) {
+  if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+function roomMembers(room) {
+  return rooms[room] ? [...rooms[room].values()] : [];
+}
+function roomSummary() {
+  const out = {};
+  VALID_ROOMS.forEach((r) => {
+    out[r] = roomMembers(r).filter((p) => !p.chatOnly).map((p) => p.name);
+  });
+  return out;
+}
+function broadcastRooms() {
+  const summary = roomSummary();
+  watchers.forEach((w) => send(w, { type: "rooms", rooms: summary }));
+}
+function broadcastTyping(room) {
+  roomMembers(room).forEach((p) => {
+    const others = [...typers[room].entries()].filter(([id]) => id !== p.id).map(([, n]) => n);
+    send(p, { type: "typing", names: others });
+  });
+}
+function pollFor(room, ws) {
+  const p = polls[room];
+  if (!p) return null;
+  const counts = p.options.map(() => 0);
+  p.votes.forEach((opt) => { counts[opt]++; });
+  return { question: p.question, options: p.options, counts, myVote: p.votes.has(ws.id) ? p.votes.get(ws.id) : null };
+}
+function broadcastPoll(room) {
+  roomMembers(room).forEach((p) => send(p, { type: "poll", poll: pollFor(room, p) }));
+}
+function sendBansToHosts(room) {
+  roomMembers(room).filter((p) => p.isFullHost).forEach((h) => {
+    send(h, { type: "bans", banned: saved.banned, log: saved.banLog.slice(-30) });
+  });
+}
+
+function removeFromRoom(ws) {
+  watchers.delete(ws);
+  if (ws.room && rooms[ws.room] && rooms[ws.room].has(ws.id)) {
+    const room = ws.room;
+    rooms[room].delete(ws.id);
+    typers[room].delete(ws.id);
+    if (polls[room]) { polls[room].votes.delete(ws.id); broadcastPoll(room); }
+    for (const p of rooms[room].values()) {
+      if (!ws.chatOnly) send(p, { type: "left", id: ws.id });
+    }
+    if (ws.isHost && !roomMembers(room).some((p) => p.isHost)) {
+      roomLocks[room] = newLocks();
+      for (const p of roomMembers(room)) send(p, { type: "locks", locks: roomLocks[room] });
+    }
+    if (roomMembers(room).length === 0) { roomStart[room] = null; polls[room] = null; }
+    broadcastTyping(room);
+    broadcastRooms();
+  }
+}
+
+wss.on("connection", (ws, req) => {
+  ws.id = String(nextId++);
+  ws.room = null;
+  ws.chatOnly = false;
+  ws.isHost = false;
+  ws.isFullHost = false;
+  ws.deviceId = "";
+  ws.camOff = true;
+  ws.micOff = true;
+  ws.color = "";
+  ws.user = null;
+  ws.forced = { mute: false, cam: false, share: false, chat: false };
+  ws.isAlive = true;
+  ws.on("pong", () => { ws.isAlive = true; });
+
+  // work out who this connection belongs to from the login cookie
+  const userReady = userFromRequest(req).then((u) => { ws.user = u; }).catch(() => { ws.user = null; });
+
+  ws.on("message", async (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    await userReady;
+
+    if (msg.type === "watchrooms") {
+      watchers.add(ws);
+      send(ws, { type: "rooms", rooms: roomSummary() });
+      return;
+    }
+
+    if (msg.type === "checkmod") {
+      send(ws, { type: "modcheck", modded: !!findMod(String(msg.name || "").slice(0, 30)) });
+      return;
+    }
+
+    if (msg.type === "join") {
+      if (ws.room) return;
+      if (!ws.user) {
+        send(ws, { type: "error", message: "Please log in first." });
+        return;
+      }
+      if (!VALID_ROOMS.includes(msg.room)) return;
+      const deviceId = String(msg.deviceId || "").slice(0, 80);
+      if (deviceId && saved.banned.some((b) => b.deviceId === deviceId)) {
+        send(ws, { type: "error", message: "You have been banned from Friends Call." });
+        return;
+      }
+      if (msg.room === "room3" && msg.code !== saved.room3Code) {
+        send(ws, { type: "error", message: "Wrong code for Room 3." });
+        return;
+      }
+
+      // the name in calls is always the account name, so nobody can pretend to be someone else
+      const joinName = ws.user.username;
+      let newToken = null;
+      let newModToken = null;
+      let isFullHost = false;
+      let isMod = false;
+
+      if (joinName.toLowerCase() === "hunter") {
+        const tokenOk = typeof msg.hunterToken === "string" && msg.hunterToken && saved.hunterTokens.includes(msg.hunterToken);
+        const codeOk = !!HUNTER_CODE && msg.hunterCode === HUNTER_CODE;
+        if (!tokenOk && !codeOk) {
+          send(ws, { type: "error", message: "Wrong code for the name Hunter.", clearToken: !!msg.hunterToken });
+          return;
+        }
+        if (codeOk && !tokenOk) {
+          newToken = crypto.randomBytes(24).toString("hex");
+          saved.hunterTokens.push(newToken);
+          if (saved.hunterTokens.length > 20) saved.hunterTokens.shift();
+          saveData();
+        }
+        isFullHost = true;
+      } else {
+        const mod = findMod(joinName);
+        if (mod) {
+          const tokenOk = typeof msg.modToken === "string" && msg.modToken && mod.tokens.includes(msg.modToken);
+          const typed = String(msg.modCode || "").trim().slice(0, 40);
+          if (!mod.code) {
+            if (!typed) {
+              send(ws, { type: "error", message: "You were made a mod. Type the code you want to use for this name, then join again.", needModCode: true });
+              return;
+            }
+            mod.code = typed;
+            newModToken = crypto.randomBytes(24).toString("hex");
+            mod.tokens.push(newModToken);
+            saveData();
+          } else if (!tokenOk) {
+            if (!typed || typed !== mod.code) {
+              send(ws, { type: "error", message: typed ? "Wrong code for this name." : "This name needs its code.", needModCode: true, clearModToken: !!msg.modToken });
+              return;
+            }
+            newModToken = crypto.randomBytes(24).toString("hex");
+            mod.tokens.push(newModToken);
+            if (mod.tokens.length > 10) mod.tokens.shift();
+            saveData();
+          }
+          isMod = true;
+        }
+      }
+
+      ws.room = msg.room;
+      ws.chatOnly = !!msg.chatOnly;
+      ws.name = joinName;
+      ws.deviceId = deviceId;
+      ws.isFullHost = isFullHost;
+      ws.isHost = isFullHost || isMod;
+      rooms[ws.room] = rooms[ws.room] || new Map();
+      const room = rooms[ws.room];
+      if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
+
+      const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff, color: p.color }));
+      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, fullHost: ws.isFullHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
+      room.set(ws.id, ws);
+      if (newToken) send(ws, { type: "hunterToken", token: newToken });
+      if (newModToken) send(ws, { type: "modToken", token: newModToken });
+      if (ws.isFullHost) sendBansToHosts(ws.room);
+
+      if (!ws.chatOnly) {
+        for (const p of room.values()) {
+          if (p.id !== ws.id) send(p, { type: "peerjoined", id: ws.id, name: ws.name });
+        }
+      }
+      broadcastRooms();
+    }
+
+    if (msg.type === "chat" && ws.room) {
+      if (!ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
+      const text = String(msg.text || "").trim().slice(0, 500);
+      let image = null;
+      if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
+      if (!text && !image) return;
+      const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [], color: ws.color || "" };
+      history[ws.room].push(entry);
+      if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
+      typers[ws.room].delete(ws.id);
+      for (const p of roomMembers(ws.room)) send(p, { ...entry, fromId: ws.id });
+      broadcastTyping(ws.room);
+    }
+
+    if (msg.type === "msgreact" && ws.room) {
+      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
+      const entry = history[ws.room].find((m) => m.msgId === msg.msgId);
+      if (!entry) return;
+      let r = entry.reacts.find((x) => x.emoji === msg.emoji);
+      if (!r) { r = { emoji: msg.emoji, count: 0 }; entry.reacts.push(r); }
+      r.count++;
+      for (const p of roomMembers(ws.room)) send(p, { type: "msgreact", msgId: msg.msgId, emoji: msg.emoji, count: r.count });
+    }
+
+    if (msg.type === "typing" && ws.room) {
+      if (msg.on && !ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
+      if (msg.on) typers[ws.room].set(ws.id, ws.name);
+      else typers[ws.room].delete(ws.id);
+      broadcastTyping(ws.room);
+    }
+
+    if (msg.type === "camstate" && ws.room && !ws.chatOnly) {
+      ws.camOff = !!msg.off;
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "camstate", id: ws.id, off: !!msg.off });
+      }
+    }
+
+    if (msg.type === "setcolor" && ws.room && !ws.chatOnly) {
+      let c = String(msg.color || "").slice(0, 10);
+      if (c === "gold") { if (!ws.isHost) return; }
+      else if (!/^#[0-9a-fA-F]{6}$/.test(c)) return;
+      ws.color = c;
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "setcolor", id: ws.id, color: c });
+      }
+    }
+
+    if (msg.type === "micstate" && ws.room && !ws.chatOnly) {
+      ws.micOff = !!msg.off;
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "micstate", id: ws.id, off: !!msg.off });
+      }
+    }
+
+    if (msg.type === "speaking" && ws.room && !ws.chatOnly) {
+      for (const p of roomMembers(ws.room)) {
+        if (p.id !== ws.id) send(p, { type: "speaking", id: ws.id, on: !!msg.on });
+      }
+    }
+
+    if (msg.type === "react" && ws.room && !ws.chatOnly) {
+      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
+      for (const p of roomMembers(ws.room)) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
+    }
+
+    if (msg.type === "pollvote" && ws.room && polls[ws.room]) {
+      const p = polls[ws.room];
+      const opt = Number(msg.option);
+      if (!Number.isInteger(opt) || opt < 0 || opt >= p.options.length) return;
+      p.votes.set(ws.id, opt);
+      broadcastPoll(ws.room);
+    }
+
+    // ---- host powers: Hunter (full host) and mods ----
+    if (msg.type === "hostkick" && ws.room && ws.isHost) {
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id && !target.isFullHost) {
+        send(target, { type: "kicked" });
+        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+      }
+    }
+
+    if (msg.type === "hostban" && ws.room && ws.isFullHost) {
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id) {
+        if (target.deviceId && !saved.banned.some((b) => b.deviceId === target.deviceId)) {
+          saved.banned.push({ deviceId: target.deviceId, name: target.name });
+        }
+        saved.banLog.push({ action: "Banned", name: target.name, at: Date.now() });
+        if (saved.banLog.length > 100) saved.banLog.shift();
+        saveData();
+        audit(ws.name, "ban", target.name);
+        send(target, { type: "banned" });
+        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
+        VALID_ROOMS.forEach(sendBansToHosts);
+      }
+    }
+
+    if (msg.type === "hostunban" && ws.room && ws.isFullHost) {
+      const idx = saved.banned.findIndex((b) => b.deviceId === msg.deviceId);
+      if (idx !== -1) {
+        const gone = saved.banned.splice(idx, 1)[0];
+        saved.banLog.push({ action: "Unbanned", name: gone.name, at: Date.now() });
+        if (saved.banLog.length > 100) saved.banLog.shift();
+        saveData();
+        audit(ws.name, "unban", gone.name);
+        VALID_ROOMS.forEach(sendBansToHosts);
+      }
+    }
+
+    if (msg.type === "hostroomcode" && ws.room && ws.isFullHost) {
+      const code = String(msg.code || "").trim().slice(0, 30);
+      if (!code) return;
+      saved.room3Code = code;
+      saveData();
+      audit(ws.name, "room3 password changed", "");
+    }
+
+    if (msg.type === "hostmod" && ws.room && ws.isFullHost) {
+      const name = String(msg.name || "").trim().slice(0, 30);
+      if (!name || name.toLowerCase() === "hunter") return;
+      if (!findMod(name)) {
+        saved.mods.push({ name, code: "", tokens: [] });
+        saveData();
+        audit(ws.name, "mod added", name);
+      }
+      send(ws, { type: "modnotice", text: name + " is now a mod. They will set their own code the next time they join." });
+    }
+
+    if (msg.type === "hostunmod" && ws.room && ws.isFullHost) {
+      const name = String(msg.name || "").trim().toLowerCase();
+      const idx = saved.mods.findIndex((m) => m.name.toLowerCase() === name);
+      if (idx !== -1) {
+        const gone = saved.mods.splice(idx, 1)[0];
+        saveData();
+        audit(ws.name, "mod removed", gone.name);
+        VALID_ROOMS.forEach((r) => roomMembers(r).forEach((p) => {
+          if (p.name && p.name.toLowerCase() === gone.name.toLowerCase() && !p.isFullHost) {
+            send(p, { type: "kicked" });
+            setTimeout(() => { removeFromRoom(p); p.terminate(); }, 300);
+          }
+        }));
+        send(ws, { type: "modnotice", text: gone.name + " is no longer a mod." });
+      } else {
+        send(ws, { type: "modnotice", text: "No mod with that name." });
+      }
+    }
+
+    if (msg.type === "hostforce" && ws.room && ws.isHost) {
+      if (!["mute", "cam", "share", "chat"].includes(msg.action)) return;
+      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
+      if (target && target.id !== ws.id && !target.isFullHost) {
+        target.forced[msg.action] = !!msg.on;
+        send(target, { type: "force", action: msg.action, on: !!msg.on });
+      }
+    }
+
+    if (msg.type === "hostlock" && ws.room && ws.isHost) {
+      if (!["mute", "cam", "share", "chat"].includes(msg.key)) return;
+      roomLocks[ws.room][msg.key] = !!msg.on;
+      for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
+    }
+
+    if (msg.type === "hostsanta" && ws.room && ws.isHost) {
+      const pool2 = roomMembers(ws.room).filter((p) => !p.chatOnly);
+      if (!pool2.length) return;
+      const pick = pool2[Math.floor(Math.random() * pool2.length)];
+      for (const p of roomMembers(ws.room)) send(p, { type: "santa", name: pick.name });
+    }
+
+    if (msg.type === "hostannounce" && ws.room && ws.isHost) {
+      const text = String(msg.text || "").trim().slice(0, 200);
+      if (!text) return;
+      for (const p of roomMembers(ws.room)) send(p, { type: "announce", text });
+    }
+
+    if (msg.type === "hostpoll" && ws.room && ws.isHost) {
+      const question = String(msg.question || "").trim().slice(0, 120);
+      const options = Array.isArray(msg.options) ? msg.options.map((o) => String(o).trim().slice(0, 40)).filter(Boolean).slice(0, 6) : [];
+      if (!question || options.length < 2) return;
+      polls[ws.room] = { question, options, votes: new Map() };
+      broadcastPoll(ws.room);
+    }
+
+    if (msg.type === "hostpollclose" && ws.room && ws.isHost) {
+      polls[ws.room] = null;
+      broadcastPoll(ws.room);
+    }
+
+    if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
+      const target = rooms[ws.room] && rooms[ws.room].get(msg.to);
+      if (target) send(target, { ...msg, from: ws.id, name: ws.name });
+    }
+  });
+
+  ws.on("close", () => removeFromRoom(ws));
+  ws.on("error", () => removeFromRoom(ws));
+});
+
+setInterval(() => {
+  wss.clients.forEach((ws) => {
+    if (!ws.isAlive) { removeFromRoom(ws); return ws.terminate(); }
+    ws.isAlive = false;
+    ws.ping();
+  });
+}, 30000);
 const PAGE = String.raw`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Friends Call</title>
+  <​title>Friends Call<​/title>
   <style>
-    :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; }
+    :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; --accent: #5b6cff; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
+
+    /* ---- new: welcome, sign up, log in ---- */
+    #welcome, #authBox { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 16px; padding: 20px; background: radial-gradient(circle at 30% 20%, #23284a 0%, #14161f 60%); color: #fff; overflow-y: auto; }
+    #welcome img.logo, #authBox img.logo { width: 120px; height: 120px; border-radius: 28px; object-fit: cover; box-shadow: 0 8px 30px rgba(91,108,255,.45); animation: pop .5s ease-out; }
+    @keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    #welcome h1 { margin: 0; font-size: 34px; }
+    #welcome p { margin: 0; opacity: .8; max-width: 340px; text-align: center; line-height: 1.5; }
+    .bigBtn { width: 270px; padding: 14px 18px; border: none; border-radius: 30px; font-size: 17px; font-weight: bold; cursor: pointer; color: #fff; background: var(--accent); transition: transform .15s, filter .15s; }
+    .bigBtn:hover { transform: translateY(-2px); filter: brightness(1.1); }
+    .bigBtn.alt { background: #2a2e44; }
+    .authCard { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; background: #1c1f2e; padding: 24px; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+    .authCard h2 { margin: 0 0 4px; text-align: center; }
+    .authCard label { font-size: 13px; opacity: .8; }
+    .authCard input { width: 100%; padding: 12px; border-radius: 10px; border: none; font-size: 16px; background: #fff; color: #111; }
+    .pwRow { position: relative; }
+    .pwRow button { position: absolute; right: 6px; top: 6px; border: none; border-radius: 8px; padding: 6px 10px; background: #2a2e44; color: #fff; cursor: pointer; font-size: 13px; }
+    .hint { font-size: 13px; min-height: 18px; }
+    .hint.good { color: #3bff6a; }
+    .hint.bad { color: #ff9b9b; }
+    .linkBtn { background: none; border: none; color: #8fa0ff; cursor: pointer; font-size: 14px; text-decoration: underline; }
+    #authError { color: #ff9b9b; min-height: 20px; text-align: center; font-size: 14px; }
+
+    /* ---- new: signed-in bar on the join screen ---- */
+    #accountBar { position: fixed; top: 12px; right: 12px; z-index: 25; display: none; align-items: center; gap: 8px; background: var(--panel2); padding: 6px 8px 6px 14px; border-radius: 24px; font-size: 14px; }
+    #accountBar button { border: none; border-radius: 16px; padding: 6px 12px; background: #d9435a; color: #fff; cursor: pointer; font-size: 13px; }
+
+    /* ---- your existing call styles, unchanged ---- */
     #themeBtn { position: fixed; top: 52px; left: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
     #timer { position: fixed; top: 14px; left: 12px; z-index: 20; padding: 6px 14px; border-radius: 20px; background: var(--panel2); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; display: none; }
     #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #060b24 0%, #14224f 55%, #2c3e73 100%); color: #fff; }
@@ -131,7 +777,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     #pollBox { display: none; position: absolute; top: 90px; right: 12px; z-index: 21; width: 260px; background: var(--panel); color: var(--text); border: 2px solid #ffd23b; border-radius: 14px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
     #pollBox .q { font-weight: bold; margin-bottom: 8px; }
     #pollBox .opt { position: relative; display: block; width: 100%; margin-top: 6px; padding: 8px 10px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); text-align: left; cursor: pointer; overflow: hidden; font-size: 14px; }
-    #pollBox .opt .fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(91, 108, 255, .45); z-index: 0; }
+    #pollBox .opt .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); opacity: .45; z-index: 0; }
     #pollBox .opt .txt { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 8px; }
     #pollBox .opt.mine { outline: 2px solid #3bff6a; }
     #pollBox .closeP { margin-top: 8px; font-size: 12px; padding: 4px 10px; border: none; border-radius: 8px; background: #d9435a; color: #fff; cursor: pointer; display: none; }
@@ -141,15 +787,10 @@ const PAGE = String.raw`<!DOCTYPE html>
     #bannedList .row button { font-size: 12px; padding: 3px 8px; }
     #hostBtn { display: none; }
     body.isHost #hostBtn { display: inline-block; }
-        :root { --accent: #5b6cff; }
-        #chatForm button { background: #5b6cff; }
-    #pollBox .opt .fill { background: var(--accent); opacity: .45; }
     #colorPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; }
-    #colorPanel input[type=color] { width: 120px; height: 56px; border: none; padding: 0; background: transparent; cursor: pointer; }
     #colorPanel .swatches { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 200px; }
-    #colorPanel .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border); padding: 0; cursor: pointer; }
-       .goldText { background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; animation: goldSweep 2.2s linear infinite; font-weight: bold; }
-           .goldBg { position: relative; overflow: hidden; background: radial-gradient(circle at 30% 30%, #fff6b0 0%, #ffd700 35%, #b8860b 100%) !important; box-shadow: 0 0 18px #ffd700, inset 0 0 12px rgba(255,255,255,.4); animation: goldPulse 2s ease-in-out infinite; }
+    .goldText { background: linear-gradient(90deg, #b8860b, #ffd700, #fff6b0, #ffd700, #b8860b); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; -webkit-text-fill-color: transparent; animation: goldSweep 2.2s linear infinite; font-weight: bold; }
+    .goldBg { position: relative; overflow: hidden; background: radial-gradient(circle at 30% 30%, #fff6b0 0%, #ffd700 35%, #b8860b 100%) !important; box-shadow: 0 0 18px #ffd700, inset 0 0 12px rgba(255,255,255,.4); animation: goldPulse 2s ease-in-out infinite; }
     .goldBg::after { content: ""; position: absolute; top: -20%; left: -60%; width: 40%; height: 140%; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.85), rgba(255,255,255,0)); transform: skewX(-20deg); animation: goldGlint 2.2s ease-in-out infinite; }
     @keyframes goldGlint { 0% { left: -60%; } 60%, 100% { left: 130%; } }
     @keyframes goldPulse { 0%, 100% { box-shadow: 0 0 12px #ffd700, inset 0 0 10px rgba(255,255,255,.3); } 50% { box-shadow: 0 0 26px #fff3a0, inset 0 0 16px rgba(255,255,255,.6); } }
@@ -160,15 +801,55 @@ const PAGE = String.raw`<!DOCTYPE html>
     #colorPanel button.reset { font-size: 14px; padding: 6px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #controls button.accented { background: var(--accent); color: #fff; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
-  </style>
-</head>
+  <​/style>
+<​/head>
 <body>
+
+  <div id="welcome">
+    <img class="logo" src="/logo.png" alt="Friends Call">
+    <h1>Friends Call</h1>
+    <p>Welcome! Hang out with your friends in video calls and chat rooms.</p>
+    <button class="bigBtn" id="showSignup">Sign Up<​/button>
+    <button class="bigBtn alt" id="showLogin">Log In<​/button>
+  </div>
+
+  <div id="authBox">
+    <img class="logo" src="/logo.png" alt="Friends Call" style="width:80px;height:80px;border-radius:20px">
+    <div class="authCard" id="signupCard" style="display:none">
+      <h2>Create your account</h2>
+      <label for="suUser">Username (required)</label>
+      <input id="suUser" autocomplete="username" maxlength="20">
+      <div class="hint" id="suUserHint"></div>
+      <label for="suBday">Birthday (required)</label>
+      <input id="suBday" type="date">
+      <label for="suPass">Password (required, at least 8 characters)</label>
+      <div class="pwRow"><input id="suPass" type="password" autocomplete="new-password" maxlength="100"><button type="button" id="suPassEye">Show<​/button></div>
+      <label for="suEmail">Email (optional)</label>
+      <input id="suEmail" type="email" autocomplete="email" maxlength="200">
+      <div id="authError"></div>
+      <button class="bigBtn" id="suGo" style="width:100%">Create Account<​/button>
+      <button class="linkBtn" id="suToLogin">I already have an account<​/button>
+      <button class="linkBtn" id="suBack">Back<​/button>
+    </div>
+    <div class="authCard" id="loginCard" style="display:none">
+      <h2>Welcome back</h2>
+      <label for="liUser">Username</label>
+      <input id="liUser" autocomplete="username" maxlength="20">
+      <label for="liPass">Password</label>
+      <div class="pwRow"><input id="liPass" type="password" autocomplete="current-password" maxlength="100"><button type="button" id="liPassEye">Show<​/button></div>
+      <div id="authError2" style="color:#ff9b9b;min-height:20px;text-align:center;font-size:14px"></div>
+      <button class="bigBtn" id="liGo" style="width:100%">Log In<​/button>
+      <button class="linkBtn" id="liToSignup">Create an account<​/button>
+      <button class="linkBtn" id="liBack">Back<​/button>
+    </div>
+  </div>
+
+  <div id="accountBar"><span id="accountName"><​/span><button id="logoutBtn">Log out<​/button></div>
 
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
   <div id="toasts"></div>
-
-  <div id="join">
+    <div id="join" style="display:none">
     <div class="lights" id="lights"></div>
     <div class="snow" id="snow"></div>
     <div class="village">
@@ -185,11 +866,12 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
 
     <div class="box">
+      <img src="/logo.png" alt="Friends Call" style="width:72px;height:72px;border-radius:18px;object-fit:cover">
       <h1>Friends Call</h1>
-      <input id="name" placeholder="Your name" autofocus>
+      <div id="hello" style="font-size:15px;opacity:.9"></div>
       <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
       <input id="modCode" placeholder="Your mod code" style="display:none">
-      <label class="remember"><input type="checkbox" id="remember"> Remember me</label>
+      <label class="remember"><input type="checkbox" id="remember" checked> Remember me<​/label>
       <select id="room">
         <option value="room1">Room 1</option>
         <option value="room2">Room 2</option>
@@ -198,8 +880,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       <input id="code" placeholder="Room 3 code" style="display:none">
       <div id="roomList"></div>
       <div id="error"></div>
-      <button class="btn" id="go">Join call</button>
-      <button class="btn alt" id="chatOnly">Chat only</button>
+      <button class="btn" id="go">Join call<​/button>
+      <button class="btn alt" id="chatOnly">Chat only<​/button>
     </div>
   </div>
 
@@ -210,67 +892,168 @@ const PAGE = String.raw`<!DOCTYPE html>
       <div id="countdown"></div>
       <div id="santaBanner"></div>
       <div id="announceBanner"></div>
-      <div id="pollBox"><div class="q" id="pollQ"></div><div id="pollOpts"></div><button class="closeP" id="pollClose">Close poll</button></div>
+      <div id="pollBox"><div class="q" id="pollQ"></div><div id="pollOpts"></div><button class="closeP" id="pollClose">Close poll<​/button></div>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
         <div id="bgPanel">
-          <button id="bgNone">No background</button>
-          <button id="bgBlur">Blur background</button>
-          <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
+          <button id="bgNone">No background<​/button>
+          <button id="bgBlur">Blur background<​/button>
+          <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"><​/label>
           <div id="bgGallery" style="display:flex;flex-wrap:wrap;gap:8px;max-height:180px;overflow-y:auto;padding-top:6px"></div>
         </div>
         <div id="hostPanel">
-          <button class="xBtn" id="hostClose" title="Close host controls">X</button>
-          <button id="hpMute">Mute everyone</button>
-          <button id="hpCam">Turn off everyone's cameras</button>
-          <button id="hpShare">Block screen sharing for everyone</button>
-          <button id="hpChat">Lock the chat for everyone</button>
-          <button id="hpSanta">Pick a secret Santa</button>
-          <button id="hpAnnounce">Send an announcement</button>
-          <button id="hpPoll">Start a poll</button>
-          <button class="hunterOnly" id="hpMod">Mod person</button>
-          <button class="hunterOnly" id="hpUnmod">Unmod person</button>
-          <button class="hunterOnly" id="hpRoomCode">Change Room 3 password</button>
-          <div class="sectionTitle hunterOnly">Banned people</div>
+          <button class="xBtn" id="hostClose" title="Close host controls">X<​/button>
+          <button id="hpMute">Mute everyone<​/button>
+          <button id="hpCam">Turn off everyone's cameras<​/button>
+          <button id="hpShare">Block screen sharing for everyone<​/button>
+          <button id="hpChat">Lock the chat for everyone<​/button>
+          <button id="hpSanta">Pick a secret Santa<​/button>
+          <button id="hpAnnounce">Send an announcement<​/button>
+          <button id="hpPoll">Start a poll<​/button>
+          <button class="hunterOnly" id="hpMod">Mod person<​/button>
+          <button class="hunterOnly" id="hpUnmod">Unmod person<​/button>
+          <button class="hunterOnly" id="hpRoomCode">Change Room 3 password<​/button>
+          <div class="sectionTitle hunterOnly">Banned people<​/div>
           <div class="hunterOnly" id="bannedList"></div>
-          <div class="sectionTitle hunterOnly">Ban log</div>
+          <div class="sectionTitle hunterOnly">Ban log<​/div>
           <div class="hunterOnly" id="banLogList"></div>
         </div>
-        <button id="mute">Mute</button>
-        <button id="cam">Camera off</button>
-                <div id="colorPanel">
+        <button id="mute">Mute<​/button>
+        <button id="cam">Camera off<​/button>
+        <div id="colorPanel">
           <canvas id="colorWheel" width="180" height="180"></canvas>
           <input type="range" id="colorLight" min="20" max="80" value="50" style="width:180px">
-          <button class="goldBtn" id="goldBtn">Gold</button>
-          <button class="reset" id="colorReset">Reset color</button>
+          <button class="goldBtn" id="goldBtn">Gold<​/button>
+          <button class="reset" id="colorReset">Reset color<​/button>
         </div>
-        <button id="colorBtn">Color</button>
-        <button id="bgBtn">Background</button>
-        <button id="share">Share screen</button>
-        <button id="react">React</button>
-        <button id="chatBtn">Chat</button>
-        <button id="hostBtn">Host controls</button>
-        <button class="leave" id="leave">Leave</button>
+        <button id="colorBtn">Color<​/button>
+        <button id="bgBtn">Background<​/button>
+        <button id="share">Share screen<​/button>
+        <button id="react">React<​/button>
+        <button id="chatBtn">Chat<​/button>
+        <button id="hostBtn">Host controls<​/button>
+        <button class="leave" id="leave">Leave<​/button>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X<​/button><​span class="titleText" id="chatTitleText">Chat<​/span></div>
       <div id="messages"></div>
       <div id="typing"></div>
       <form id="chatForm">
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
-        <label id="picBtn" title="Send a picture">📷<input type="file" id="picFile" accept="image/*" style="display:none"></label>
-        <button type="submit">Send</button>
+        <label id="picBtn" title="Send a picture">📷<input type="file" id="picFile" accept="image/*" style="display:none"><​/label>
+        <button type="submit">Send<​/button>
       </form>
     </div>
   </div>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"><​/script>
   <script>
+    /* ---- NEW: accounts. Decides which screen to show: welcome, sign up, log in, or the join screen ---- */
+    let currentUser = null;
+    const $ = (id) => document.getElementById(id);
+    function showOnly(which) {
+      $("welcome").style.display = which === "welcome" ? "flex" : "none";
+      $("authBox").style.display = (which === "signup" || which === "login") ? "flex" : "none";
+      $("signupCard").style.display = which === "signup" ? "flex" : "none";
+      $("loginCard").style.display = which === "login" ? "flex" : "none";
+      $("join").style.display = which === "join" ? "flex" : "none";
+      $("accountBar").style.display = which === "join" ? "flex" : "none";
+      $("themeBtn").style.display = which === "join" ? "block" : "none";
+    }
+    function enterApp(user) {
+      currentUser = user;
+      $("hello").textContent = "Signed in as " + user.username;
+      $("accountName").textContent = user.username;
+      showOnly("join");
+      updateHunterBox();
+    }
+    async function api(path, body) {
+      const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+      let data = {};
+      try { data = await r.json(); } catch (e) {}
+      return { ok: r.ok, data };
+    }
+    $("showSignup").onclick = () => showOnly("signup");
+    $("showLogin").onclick = () => showOnly("login");
+    $("suToLogin").onclick = () => showOnly("login");
+    $("liToSignup").onclick = () => showOnly("signup");
+    $("suBack").onclick = () => showOnly("welcome");
+    $("liBack").onclick = () => showOnly("welcome");
+    function wireEye(btnId, inputId) {
+      $(btnId).onclick = () => {
+        const i = $(inputId);
+        const show = i.type === "password";
+        i.type = show ? "text" : "password";
+        $(btnId).textContent = show ? "Hide" : "Show";
+      };
+    }
+    wireEye("suPassEye", "suPass");
+    wireEye("liPassEye", "liPass");
+
+    // username availability, checked as you type
+    let nameTimer = null;
+    $("suUser").addEventListener("input", () => {
+      const hint = $("suUserHint");
+      const n = $("suUser").value.trim();
+      clearTimeout(nameTimer);
+      if (!n) { hint.textContent = ""; hint.className = "hint"; return; }
+      hint.textContent = "Checking..."; hint.className = "hint";
+      nameTimer = setTimeout(async () => {
+        try {
+          const r = await fetch("/api/username-check?name=" + encodeURIComponent(n));
+          const d = await r.json();
+          if (d.ok) { hint.textContent = "That name is available."; hint.className = "hint good"; }
+          else { hint.textContent = d.reason || "Not available."; hint.className = "hint bad"; }
+        } catch (e) { hint.textContent = ""; }
+      }, 350);
+    });
+
+    $("suGo").onclick = async () => {
+      const err = $("authError");
+      err.textContent = "";
+      const username = $("suUser").value.trim();
+      const birthday = $("suBday").value;
+      const password = $("suPass").value;
+      const email = $("suEmail").value.trim();
+      if (!username || !birthday || !password) { err.textContent = "Username, birthday, and password are required."; return; }
+      $("suGo").disabled = true;
+      const res = await api("/api/signup", { username, birthday, password, email });
+      $("suGo").disabled = false;
+      if (!res.ok) { err.textContent = res.data.error || "Could not create the account."; return; }
+      enterApp(res.data.user);
+    };
+    $("liGo").onclick = async () => {
+      const err = $("authError2");
+      err.textContent = "";
+      const username = $("liUser").value.trim();
+      const password = $("liPass").value;
+      if (!username || !password) { err.textContent = "Enter your username and password."; return; }
+      $("liGo").disabled = true;
+      const res = await api("/api/login", { username, password });
+      $("liGo").disabled = false;
+      if (!res.ok) { err.textContent = res.data.error || "Could not log in."; return; }
+      enterApp(res.data.user);
+    };
+    ["liUser", "liPass"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("liGo").click(); }));
+    ["suUser", "suBday", "suPass", "suEmail"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("suGo").click(); }));
+    $("logoutBtn").onclick = async () => {
+      await api("/api/logout");
+      location.reload();
+    };
+    // when someone comes back, stay logged in
+    (async function startUp() {
+      try {
+        const r = await fetch("/api/me");
+        const d = await r.json();
+        if (d.user) enterApp(d.user); else showOnly("welcome");
+      } catch (e) { showOnly("welcome"); }
+    })();
+
+    /* ---- your existing call code. The only change: your name now comes from your account ---- */
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
-    const nameInput = document.getElementById("name");
     const hunterCodeInput = document.getElementById("hunterCode");
     const modCodeInput = document.getElementById("modCode");
     const rememberBox = document.getElementById("remember");
@@ -286,8 +1069,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     const hostPanel = document.getElementById("hostPanel");
     const timerEl = document.getElementById("timer");
     const EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
+    const nameInput = { get value() { return currentUser ? currentUser.username : ""; }, addEventListener() {} };
 
-    // a random id saved in this browser, used for device bans
     function getDeviceId() {
       let d = localStorage.getItem("deviceId");
       if (!d) {
@@ -309,19 +1092,13 @@ const PAGE = String.raw`<!DOCTYPE html>
       };
     })();
 
-    (function remember() {
-      const saved = localStorage.getItem("savedName");
-      if (saved) { nameInput.value = saved; rememberBox.checked = true; }
-    })();
     function saveNameIfWanted() {
-      if (rememberBox.checked) localStorage.setItem("savedName", nameInput.value.trim());
-      else { localStorage.removeItem("savedName"); localStorage.removeItem("hunterToken"); localStorage.removeItem("modToken"); }
+      if (!rememberBox.checked) { localStorage.removeItem("hunterToken"); localStorage.removeItem("modToken"); }
     }
 
-    // the Hunter code box shows for the name Hunter; the mod code box shows when the server says this name is modded
     let nameIsModded = false;
     function updateHunterBox() {
-      const isH = nameInput.value.trim() === "Hunter";
+      const isH = nameInput.value.trim().toLowerCase() === "hunter";
       const haveToken = !!localStorage.getItem("hunterToken");
       hunterCodeInput.style.display = (isH && !haveToken) ? "block" : "none";
     }
@@ -329,12 +1106,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       const haveToken = !!localStorage.getItem("modToken");
       modCodeInput.style.display = (nameIsModded && !haveToken) ? "block" : "none";
     }
-    nameInput.addEventListener("input", () => { updateHunterBox(); checkModName(); });
-    updateHunterBox();
     hunterCodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
     modCodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
 
-    // ask the server (over the small watcher connection) whether the typed name is a modded name
     let modCheckTimer = null;
     function checkModName() {
       clearTimeout(modCheckTimer);
@@ -395,7 +1169,6 @@ const PAGE = String.raw`<!DOCTYPE html>
       setInterval(tick, 3600000);
     })();
 
-    // meeting timer: counts up from when the room's call started (server sends the start time)
     let meetingStart = null, timerInterval = null;
     function fmtDuration(ms) {
       const s = Math.max(0, Math.floor(ms / 1000));
@@ -441,8 +1214,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       codeInput.style.display = roomSelect.value === "room3" ? "block" : "none";
       errorBox.textContent = "";
     };
-
-    const peers = {};
+        const peers = {};
     let ws, rawStream, localStream, myId, myName = "", screenStream = null, chatOnlyMode = false;
     let isHost = false, isFullHost = false;
     let hostForced = { mute: false, cam: false, share: false, chat: false };
@@ -498,7 +1270,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       tile.appendChild(f);
       setTimeout(() => f.remove(), 2500);
     }
-        function addHostBar(tile, id) {
+    function addHostBar(tile, id) {
       if (id === "me" || tile.querySelector(".hostBar")) return;
       const bar = document.createElement("div");
       bar.className = "hostBar";
@@ -531,7 +1303,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><​span class='leavingBadge'>Leaving...<​/span><​span class='label'><​/span><​span class='micIcon'>\u{1F507}<​/span>";
         videos.appendChild(tile);
       }
       addHostBar(tile, id);
@@ -546,7 +1318,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (camOff !== undefined) camOffState[id] = camOff;
       tile.classList.toggle("camoff", !!camOffState[id]);
       tile.classList.toggle("muted", !!micMutedState[id]);
-            applyAvatarColor(id, nameColors[id]);
+      applyAvatarColor(id, nameColors[id]);
     }
 
     function removeTile(id) {
@@ -584,7 +1356,6 @@ const PAGE = String.raw`<!DOCTYPE html>
       return pc;
     }
 
-    // ---- speaking meter: measures YOUR microphone and tells everyone when you start or stop talking ----
     let meterCtx = null, meterTimer = null, iAmSpeaking = false;
     function startSpeakingMeter() {
       try {
@@ -686,7 +1457,6 @@ const PAGE = String.raw`<!DOCTYPE html>
       bgCtx.restore();
     }
 
-    // ---- saved background gallery: pictures live in THIS browser only (IndexedDB), nobody else can see them ----
     function openGalleryDb() {
       return new Promise((resolve, reject) => {
         const req = indexedDB.open("friendsCallGallery", 1);
@@ -727,7 +1497,6 @@ const PAGE = String.raw`<!DOCTYPE html>
         });
       } catch (e) {}
     }
-    // shrink each upload to 640 by 480 so the gallery stays small
     function shrinkImage(file) {
       return new Promise((resolve) => {
         const img = new Image();
@@ -785,7 +1554,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       div.className = "msg";
       const who = document.createElement("b");
       who.textContent = m.name + ": ";
-            applyNameColor(who, m.color);
+      applyNameColor(who, m.color);
       if (!m.color) who.style.color = colorFor(m.name);
       const text = document.createElement("span");
       text.textContent = m.text || "";
@@ -880,8 +1649,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     }
 
     async function joinCall() {
-      const name = nameInput.value.trim();
-      if (!name) return;
+      if (!currentUser) return;
+      const name = currentUser.username;
       myName = name; saveNameIfWanted(); chatOnlyMode = false;
       errorBox.textContent = "";
       try {
@@ -895,8 +1664,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     }
 
     function joinChatOnly() {
-      const name = nameInput.value.trim();
-      if (!name) return;
+      if (!currentUser) return;
+      const name = currentUser.username;
       myName = name; saveNameIfWanted(); chatOnlyMode = true;
       errorBox.textContent = "";
       connect(name, false);
@@ -912,7 +1681,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         el.appendChild(line);
       });
     }
-        function applyForce(action, on) {
+    function applyForce(action, on) {
       hostForced[action] = on;
       if (action === "mute" && rawStream) {
         const t = rawStream.getAudioTracks()[0];
@@ -995,8 +1764,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         opts.appendChild(btn);
       });
     }
-
-    async function onServerMessage(event) {
+        async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") { showRoomList(msg.rooms); return; }
@@ -1060,6 +1828,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (isFullHost) document.body.classList.add("isFullHost");
         roomLocks = msg.locks || roomLocks;
         document.getElementById("join").style.display = "none";
+        document.getElementById("accountBar").style.display = "none";
         document.getElementById("call").style.display = "flex";
         document.getElementById("chatTitleText").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
         startTimer(msg.startedAt || Date.now());
@@ -1084,14 +1853,14 @@ const PAGE = String.raw`<!DOCTYPE html>
           ws.send(JSON.stringify({ type: "camstate", off: true }));
           ws.send(JSON.stringify({ type: "micstate", off: true }));
           startSpeakingMeter();
-                    if (window.__getMyColor && window.__getMyColor()) { setPersonColor("me", window.__getMyColor()); ws.send(JSON.stringify({ type: "setcolor", color: window.__getMyColor() })); }
+          if (window.__getMyColor && window.__getMyColor()) { setPersonColor("me", window.__getMyColor()); ws.send(JSON.stringify({ type: "setcolor", color: window.__getMyColor() })); }
         }
         (msg.history || []).forEach(addMessage);
         if (!chatOnlyMode) {
           for (const p of msg.peers) {
             if (p.camOff !== undefined) camOffState[p.id] = p.camOff;
             micMutedState[p.id] = p.micOff !== false;
-                        if (p.color) nameColors[p.id] = p.color;
+            if (p.color) nameColors[p.id] = p.color;
             const pc = makePeer(p.id, p.name);
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
@@ -1134,7 +1903,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (tile) tile.classList.toggle("speaking", !!msg.on);
       }
 
-           if (msg.type === "setcolor") { setPersonColor(msg.id, msg.color); return; }
+      if (msg.type === "setcolor") { setPersonColor(msg.id, msg.color); return; }
       if (msg.type === "peerjoined") joinSound();
 
       if (msg.type === "react") floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
@@ -1167,7 +1936,6 @@ const PAGE = String.raw`<!DOCTYPE html>
 
     document.getElementById("go").onclick = joinCall;
     document.getElementById("chatOnly").onclick = joinChatOnly;
-    nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
     codeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinCall(); });
 
     document.getElementById("mute").onclick = (e) => {
@@ -1215,7 +1983,6 @@ const PAGE = String.raw`<!DOCTYPE html>
       const c = prompt("New Room 3 password (letters or numbers):");
       if (c && c.trim()) { ws.send(JSON.stringify({ type: "hostroomcode", code: c.trim() })); showToast("Host", "Room 3 password changed."); }
     };
-    // Mod person: type the name; that person must then set their own code the next time they join with it
     document.getElementById("hpMod").onclick = () => {
       const n = prompt("What name do you want to mod?");
       if (n && n.trim()) ws.send(JSON.stringify({ type: "hostmod", name: n.trim() }));
@@ -1271,9 +2038,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     };
     document.getElementById("hostClose").onclick = () => { hostPanel.style.display = "none"; };
     window.addEventListener("beforeunload", () => { if (ws) ws.close(); });
-    
-    // ---- color picker: saved with Remember me, same as your name ----
-       // ---- color wheel: saved with Remember me, shown to everyone ----
+
+    // ---- color wheel: saved with Remember me, shown to everyone ----
     const nameColors = {};
     function applyNameColor(el, color) {
       el.classList.remove("goldText");
@@ -1301,7 +2067,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       const btn = document.getElementById("colorBtn");
       const ctx = wheel.getContext("2d");
       const R = 90;
-      let hue = 0, sat = 100, myColor = "";
+      let myColor = "";
 
       function drawWheel() {
         const img = ctx.createImageData(180, 180);
@@ -1377,11 +2143,9 @@ const PAGE = String.raw`<!DOCTYPE html>
 
       drawWheel();
 
-      // bring back the saved color when the page opens (only exists if Remember me was on)
       const savedColor = localStorage.getItem("accentColor");
       if (savedColor) chooseColor(savedColor, false);
 
-      // when you join: Remember me checked saves the color, unchecked forgets it
       function syncSavedColor() {
         if (rememberBox.checked && myColor) localStorage.setItem("accentColor", myColor);
         else if (!rememberBox.checked) localStorage.removeItem("accentColor");
@@ -1391,6 +2155,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       rememberBox.addEventListener("change", syncSavedColor);
     })();
 
+    // the small connection that shows who is in each room on the join screen
     (function watchRooms() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const peek = new WebSocket(proto + "://" + location.host);
@@ -1402,434 +2167,17 @@ const PAGE = String.raw`<!DOCTYPE html>
       };
       window.__peek = peek;
     })();
-  </script>
-</body>
-</html>`;
-const app = express();
+  <​/script>
+<​/body>
+<​/html>`;
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
-
-const HUNTER_CODE = "120113";
-const VALID_ROOMS = ["room1", "room2", "room3"];
-const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
-const MAX_HISTORY = 40;
-
-// ---- saved data (survives restarts as long as your host keeps files) ----
-// mods: [{ name, code, tokens: [] }]  code is empty until that person sets it on their first join
-const DATA_FILE = "data.json";
-let saved = { room3Code: "1201", banned: [], banLog: [], hunterTokens: [], mods: [] };
-try { saved = Object.assign(saved, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
-if (!Array.isArray(saved.mods)) saved.mods = [];
-function saveData() {
-  try { fs.writeFileSync(DATA_FILE, JSON.stringify(saved)); } catch (e) { console.log("Could not save data.json"); }
-}
-function findMod(name) {
-  const n = String(name || "").trim().toLowerCase();
-  return saved.mods.find((m) => m.name.toLowerCase() === n) || null;
-}
-
-const rooms = {};
-const history = { room1: [], room2: [], room3: [] };
-const typers = { room1: new Map(), room2: new Map(), room3: new Map() };
-const newLocks = () => ({ mute: false, cam: false, share: false, chat: false });
-const roomLocks = { room1: newLocks(), room2: newLocks(), room3: newLocks() };
-const roomStart = { room1: null, room2: null, room3: null };
-const polls = { room1: null, room2: null, room3: null };
-const watchers = new Set();
-let nextId = 1;
-let nextMsgId = 1;
-
-function send(ws, obj) {
-  if (ws.readyState === 1) ws.send(JSON.stringify(obj));
-}
-
-function roomMembers(room) {
-  return rooms[room] ? [...rooms[room].values()] : [];
-}
-
-function roomSummary() {
-  const out = {};
-  VALID_ROOMS.forEach((r) => {
-    out[r] = roomMembers(r).filter((p) => !p.chatOnly).map((p) => p.name);
-  });
-  return out;
-}
-
-function broadcastRooms() {
-  const summary = roomSummary();
-  watchers.forEach((w) => send(w, { type: "rooms", rooms: summary }));
-}
-
-function broadcastTyping(room) {
-  roomMembers(room).forEach((p) => {
-    const others = [...typers[room].entries()].filter(([id]) => id !== p.id).map(([, n]) => n);
-    send(p, { type: "typing", names: others });
-  });
-}
-
-function pollFor(room, ws) {
-  const p = polls[room];
-  if (!p) return null;
-  const counts = p.options.map(() => 0);
-  p.votes.forEach((opt) => { counts[opt]++; });
-  return { question: p.question, options: p.options, counts, myVote: p.votes.has(ws.id) ? p.votes.get(ws.id) : null };
-}
-function broadcastPoll(room) {
-  roomMembers(room).forEach((p) => send(p, { type: "poll", poll: pollFor(room, p) }));
-}
-
-// only the full host (Hunter) sees the ban lists
-function sendBansToHosts(room) {
-  roomMembers(room).filter((p) => p.isFullHost).forEach((h) => {
-    send(h, { type: "bans", banned: saved.banned, log: saved.banLog.slice(-30) });
-  });
-}
-
-function removeFromRoom(ws) {
-  watchers.delete(ws);
-  if (ws.room && rooms[ws.room] && rooms[ws.room].has(ws.id)) {
-    const room = ws.room;
-    rooms[room].delete(ws.id);
-    typers[room].delete(ws.id);
-    if (polls[room]) { polls[room].votes.delete(ws.id); broadcastPoll(room); }
-    for (const p of rooms[room].values()) {
-      if (!ws.chatOnly) send(p, { type: "left", id: ws.id });
-    }
-    if (ws.isHost && !roomMembers(room).some((p) => p.isHost)) {
-      roomLocks[room] = newLocks();
-      for (const p of roomMembers(room)) send(p, { type: "locks", locks: roomLocks[room] });
-    }
-    // when the room empties, the meeting is over: reset the timer and the poll
-    if (roomMembers(room).length === 0) { roomStart[room] = null; polls[room] = null; }
-    broadcastTyping(room);
-    broadcastRooms();
-  }
-}
-wss.on("connection", (ws) => {
-  ws.id = String(nextId++);
-  ws.room = null;
-  ws.chatOnly = false;
-  ws.isHost = false;
-  ws.isFullHost = false;
-  ws.deviceId = "";
-  ws.camOff = true;
-  ws.micOff = true;
-    ws.color = "";
-  ws.forced = { mute: false, cam: false, share: false, chat: false };
-  ws.isAlive = true;
-  ws.on("pong", () => { ws.isAlive = true; });
-
-  ws.on("message", (raw) => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-
-    if (msg.type === "watchrooms") {
-      watchers.add(ws);
-      send(ws, { type: "rooms", rooms: roomSummary() });
-      return;
-    }
-
-    // the join screen asks whether a typed name is modded, so it can show the code box
-    if (msg.type === "checkmod") {
-      send(ws, { type: "modcheck", modded: !!findMod(String(msg.name || "").slice(0, 30)) });
-      return;
-    }
-
-    if (msg.type === "join") {
-      if (ws.room) return;
-      if (!VALID_ROOMS.includes(msg.room)) return;
-      const deviceId = String(msg.deviceId || "").slice(0, 80);
-      if (deviceId && saved.banned.some((b) => b.deviceId === deviceId)) {
-        send(ws, { type: "error", message: "You have been banned from Friends Call." });
-        return;
-      }
-      if (msg.room === "room3" && msg.code !== saved.room3Code) {
-        send(ws, { type: "error", message: "Wrong code for Room 3." });
-        return;
-      }
-      const joinName = String(msg.name || "Guest").slice(0, 30);
-      let newToken = null;
-      let newModToken = null;
-      let isFullHost = false;
-      let isMod = false;
-
-      if (joinName.trim() === "Hunter") {
-        const tokenOk = typeof msg.hunterToken === "string" && msg.hunterToken && saved.hunterTokens.includes(msg.hunterToken);
-        const codeOk = msg.hunterCode === HUNTER_CODE;
-        if (!tokenOk && !codeOk) {
-          send(ws, { type: "error", message: "Wrong code for the name Hunter.", clearToken: !!msg.hunterToken });
-          return;
-        }
-        if (codeOk && !tokenOk) {
-          newToken = crypto.randomBytes(24).toString("hex");
-          saved.hunterTokens.push(newToken);
-          if (saved.hunterTokens.length > 20) saved.hunterTokens.shift();
-          saveData();
-        }
-        isFullHost = true;
-      } else {
-        // a modded name is locked: the person sets their own code the first time, then needs it (or a saved token) every time
-        const mod = findMod(joinName);
-        if (mod) {
-          const tokenOk = typeof msg.modToken === "string" && msg.modToken && mod.tokens.includes(msg.modToken);
-          const typed = String(msg.modCode || "").trim().slice(0, 40);
-          if (!mod.code) {
-            if (!typed) {
-              send(ws, { type: "error", message: "You were made a mod. Type the code you want to use for this name, then join again.", needModCode: true });
-              return;
-            }
-            mod.code = typed;
-            newModToken = crypto.randomBytes(24).toString("hex");
-            mod.tokens.push(newModToken);
-            saveData();
-          } else if (!tokenOk) {
-            if (!typed || typed !== mod.code) {
-              send(ws, { type: "error", message: typed ? "Wrong code for this name." : "This name needs its code.", needModCode: true, clearModToken: !!msg.modToken });
-              return;
-            }
-            newModToken = crypto.randomBytes(24).toString("hex");
-            mod.tokens.push(newModToken);
-            if (mod.tokens.length > 10) mod.tokens.shift();
-            saveData();
-          }
-          isMod = true;
-        }
-      }
-
-      ws.room = msg.room;
-      ws.chatOnly = !!msg.chatOnly;
-      ws.name = joinName;
-      ws.deviceId = deviceId;
-      ws.isFullHost = isFullHost;
-      ws.isHost = isFullHost || isMod;
-      rooms[ws.room] = rooms[ws.room] || new Map();
-      const room = rooms[ws.room];
-      if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
-
-            const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff, color: p.color }));
-      send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, fullHost: ws.isFullHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
-      room.set(ws.id, ws);
-      if (newToken) send(ws, { type: "hunterToken", token: newToken });
-      if (newModToken) send(ws, { type: "modToken", token: newModToken });
-      if (ws.isFullHost) sendBansToHosts(ws.room);
-
-      if (!ws.chatOnly) {
-        for (const p of room.values()) {
-          if (p.id !== ws.id) send(p, { type: "peerjoined", id: ws.id, name: ws.name });
-        }
-      }
-      broadcastRooms();
-    }
-
-    if (msg.type === "chat" && ws.room) {
-      if (!ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
-      const text = String(msg.text || "").trim().slice(0, 500);
-      let image = null;
-      if (typeof msg.image === "string" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(msg.image) && msg.image.length < 3 * 1024 * 1024) image = msg.image;
-      if (!text && !image) return;
-            const entry = { type: "chat", msgId: nextMsgId++, name: ws.name, text, image, reacts: [], color: ws.color || "" };
-      history[ws.room].push(entry);
-      if (history[ws.room].length > MAX_HISTORY) history[ws.room].shift();
-      typers[ws.room].delete(ws.id);
-      for (const p of roomMembers(ws.room)) send(p, { ...entry, fromId: ws.id });
-      broadcastTyping(ws.room);
-    }
-
-    if (msg.type === "msgreact" && ws.room) {
-      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
-      const entry = history[ws.room].find((m) => m.msgId === msg.msgId);
-      if (!entry) return;
-      let r = entry.reacts.find((x) => x.emoji === msg.emoji);
-      if (!r) { r = { emoji: msg.emoji, count: 0 }; entry.reacts.push(r); }
-      r.count++;
-      for (const p of roomMembers(ws.room)) send(p, { type: "msgreact", msgId: msg.msgId, emoji: msg.emoji, count: r.count });
-    }
-
-    if (msg.type === "typing" && ws.room) {
-      if (msg.on && !ws.isHost && (ws.forced.chat || roomLocks[ws.room].chat)) return;
-      if (msg.on) typers[ws.room].set(ws.id, ws.name);
-      else typers[ws.room].delete(ws.id);
-      broadcastTyping(ws.room);
-    }
-
-    if (msg.type === "camstate" && ws.room && !ws.chatOnly) {
-      ws.camOff = !!msg.off;
-      for (const p of roomMembers(ws.room)) {
-        if (p.id !== ws.id) send(p, { type: "camstate", id: ws.id, off: !!msg.off });
-      }
-    }
-
-        // color: everyone is told your name color. Gold is only allowed for Hunter and mods.
-    if (msg.type === "setcolor" && ws.room && !ws.chatOnly) {
-      let c = String(msg.color || "").slice(0, 10);
-      if (c === "gold") { if (!ws.isHost) return; }
-      else if (!/^#[0-9a-fA-F]{6}$/.test(c)) return;
-      ws.color = c;
-      for (const p of roomMembers(ws.room)) {
-        if (p.id !== ws.id) send(p, { type: "setcolor", id: ws.id, color: c });
-      }
-    }
-    // mute icon: everyone is told when you mute or unmute
-    if (msg.type === "micstate" && ws.room && !ws.chatOnly) {
-      ws.micOff = !!msg.off;
-      for (const p of roomMembers(ws.room)) {
-        if (p.id !== ws.id) send(p, { type: "micstate", id: ws.id, off: !!msg.off });
-      }
-    }
-
-    // speaking glow: everyone is told when you start or stop talking
-    if (msg.type === "speaking" && ws.room && !ws.chatOnly) {
-      for (const p of roomMembers(ws.room)) {
-        if (p.id !== ws.id) send(p, { type: "speaking", id: ws.id, on: !!msg.on });
-      }
-    }
-
-    if (msg.type === "react" && ws.room && !ws.chatOnly) {
-      if (!ALLOWED_EMOJIS.includes(msg.emoji)) return;
-      for (const p of roomMembers(ws.room)) send(p, { type: "react", emoji: msg.emoji, fromId: ws.id });
-    }
-
-    if (msg.type === "pollvote" && ws.room && polls[ws.room]) {
-      const p = polls[ws.room];
-      const opt = Number(msg.option);
-      if (!Number.isInteger(opt) || opt < 0 || opt >= p.options.length) return;
-      p.votes.set(ws.id, opt);
-      broadcastPoll(ws.room);
-    }
-
-    // ---- host powers: Hunter (full host) and mods ----
-    if (msg.type === "hostkick" && ws.room && ws.isHost) {
-      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
-      if (target && target.id !== ws.id && !target.isFullHost) {
-        send(target, { type: "kicked" });
-        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
-      }
-    }
-
-    // ban, unban and the Room 3 password are for Hunter only
-    if (msg.type === "hostban" && ws.room && ws.isFullHost) {
-      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
-      if (target && target.id !== ws.id) {
-        if (target.deviceId && !saved.banned.some((b) => b.deviceId === target.deviceId)) {
-          saved.banned.push({ deviceId: target.deviceId, name: target.name });
-        }
-        saved.banLog.push({ action: "Banned", name: target.name, at: Date.now() });
-        if (saved.banLog.length > 100) saved.banLog.shift();
-        saveData();
-        send(target, { type: "banned" });
-        setTimeout(() => { removeFromRoom(target); target.terminate(); }, 300);
-        VALID_ROOMS.forEach(sendBansToHosts);
-      }
-    }
-
-    if (msg.type === "hostunban" && ws.room && ws.isFullHost) {
-      const idx = saved.banned.findIndex((b) => b.deviceId === msg.deviceId);
-      if (idx !== -1) {
-        const gone = saved.banned.splice(idx, 1)[0];
-        saved.banLog.push({ action: "Unbanned", name: gone.name, at: Date.now() });
-        if (saved.banLog.length > 100) saved.banLog.shift();
-        saveData();
-        VALID_ROOMS.forEach(sendBansToHosts);
-      }
-    }
-
-    if (msg.type === "hostroomcode" && ws.room && ws.isFullHost) {
-      const code = String(msg.code || "").trim().slice(0, 30);
-      if (!code) return;
-      saved.room3Code = code;
-      saveData();
-    }
-
-    // modding and unmodding are for Hunter only
-    if (msg.type === "hostmod" && ws.room && ws.isFullHost) {
-      const name = String(msg.name || "").trim().slice(0, 30);
-      if (!name || name.toLowerCase() === "hunter") return;
-      if (!findMod(name)) {
-        saved.mods.push({ name, code: "", tokens: [] });
-        saveData();
-      }
-      send(ws, { type: "modnotice", text: name + " is now a mod. They will set their own code the next time they join." });
-    }
-
-    if (msg.type === "hostunmod" && ws.room && ws.isFullHost) {
-      const name = String(msg.name || "").trim().toLowerCase();
-      const idx = saved.mods.findIndex((m) => m.name.toLowerCase() === name);
-      if (idx !== -1) {
-        const gone = saved.mods.splice(idx, 1)[0];
-        saveData();
-        // anyone in a room under that name loses host powers on their next join; kick them out now so it takes effect
-        VALID_ROOMS.forEach((r) => roomMembers(r).forEach((p) => {
-          if (p.name && p.name.toLowerCase() === gone.name.toLowerCase() && !p.isFullHost) {
-            send(p, { type: "kicked" });
-            setTimeout(() => { removeFromRoom(p); p.terminate(); }, 300);
-          }
-        }));
-        send(ws, { type: "modnotice", text: gone.name + " is no longer a mod." });
-      } else {
-        send(ws, { type: "modnotice", text: "No mod with that name." });
-      }
-    }
-
-    if (msg.type === "hostforce" && ws.room && ws.isHost) {
-      if (!["mute", "cam", "share", "chat"].includes(msg.action)) return;
-      const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
-      if (target && target.id !== ws.id && !target.isFullHost) {
-        target.forced[msg.action] = !!msg.on;
-        send(target, { type: "force", action: msg.action, on: !!msg.on });
-      }
-    }
-
-    if (msg.type === "hostlock" && ws.room && ws.isHost) {
-      if (!["mute", "cam", "share", "chat"].includes(msg.key)) return;
-      roomLocks[ws.room][msg.key] = !!msg.on;
-      for (const p of roomMembers(ws.room)) send(p, { type: "locks", locks: roomLocks[ws.room] });
-    }
-
-    if (msg.type === "hostsanta" && ws.room && ws.isHost) {
-      const pool = roomMembers(ws.room).filter((p) => !p.chatOnly);
-      if (!pool.length) return;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      for (const p of roomMembers(ws.room)) send(p, { type: "santa", name: pick.name });
-    }
-
-    if (msg.type === "hostannounce" && ws.room && ws.isHost) {
-      const text = String(msg.text || "").trim().slice(0, 200);
-      if (!text) return;
-      for (const p of roomMembers(ws.room)) send(p, { type: "announce", text });
-    }
-
-    if (msg.type === "hostpoll" && ws.room && ws.isHost) {
-      const question = String(msg.question || "").trim().slice(0, 120);
-      const options = Array.isArray(msg.options) ? msg.options.map((o) => String(o).trim().slice(0, 40)).filter(Boolean).slice(0, 6) : [];
-      if (!question || options.length < 2) return;
-      polls[ws.room] = { question, options, votes: new Map() };
-      broadcastPoll(ws.room);
-    }
-
-    if (msg.type === "hostpollclose" && ws.room && ws.isHost) {
-      polls[ws.room] = null;
-      broadcastPoll(ws.room);
-    }
-
-    if (["offer", "answer", "ice"].includes(msg.type) && ws.room) {
-      const target = rooms[ws.room] && rooms[ws.room].get(msg.to);
-      if (target) send(target, { ...msg, from: ws.id, name: ws.name });
-    }
-  });
-
-  ws.on("close", () => removeFromRoom(ws));
-  ws.on("error", () => removeFromRoom(ws));
-});
-
-setInterval(() => {
-  wss.clients.forEach((ws) => {
-    if (!ws.isAlive) { removeFromRoom(ws); return ws.terminate(); }
-    ws.isAlive = false;
-    ws.ping();
-  });
-}, 30000);
-
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log("Running on port " + PORT));
+setupDatabase()
+  .then(() => {
+    server.listen(PORT, () => console.log("Running on port " + PORT));
+  })
+  .catch((e) => {
+    console.log("Database setup failed:", e.message);
+    process.exit(1);
+  });
