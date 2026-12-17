@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
-const { Pool } = require("pg");D
+const { Pool } = require("pg");
 const { WebSocketServer } = require("ws");
 
 // ---- secrets now live in Render, not in this file ----
