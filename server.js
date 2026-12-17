@@ -628,7 +628,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Friends Call<\/title>
+  <​title>Friends Call<​/title>
   <style>
     :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; --accent: #5b6cff; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
@@ -949,6 +949,19 @@ const PAGE = String.raw`<!DOCTYPE html>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"><​/script>
   <script>
+    /* ---- error catcher: shows any problem as red text on the screen ---- */
+    window.addEventListener("error", function (e) {
+      var d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:99999;background:#b00020;color:#fff;padding:12px;font:14px monospace;white-space:pre-wrap";
+      d.textContent = "PAGE ERROR: " + e.message + " (line " + e.lineno + ")";
+      document.body.appendChild(d);
+    });
+    window.addEventListener("unhandledrejection", function (e) {
+      var d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b00020;color:#fff;padding:12px;font:14px monospace;white-space:pre-wrap";
+      d.textContent = "PROMISE ERROR: " + (e.reason && e.reason.message ? e.reason.message : e.reason);
+      document.body.appendChild(d);
+    });
     /* ---- NEW: accounts. Decides which screen to show: welcome, sign up, log in, or the join screen ---- */
     let currentUser = null;
     const nameColors = {};
@@ -979,8 +992,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     $("showLogin").onclick = () => showOnly("login");
     $("suToLogin").onclick = () => showOnly("login");
     $("liToSignup").onclick = () => showOnly("signup");
-    $("suBack").onclick = () => /api/me;
-    $("liBack").onclick = () => /api/me;
+    $("suBack").onclick = () => showOnly("welcome");
+    $("liBack").onclick = () => showOnly("welcome");
     function wireEye(btnId, inputId) {
       $(btnId).onclick = () => {
         const i = $(inputId);
