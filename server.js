@@ -801,16 +801,16 @@ const PAGE = String.raw`<!DOCTYPE html>
     #colorPanel button.reset { font-size: 14px; padding: 6px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #controls button.accented { background: var(--accent); color: #fff; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
-  <​/style>
-<​/head>
+  </style>
+</head>
 <body>
 
   <div id="welcome">
     <img class="logo" src="/logo.png" alt="Friends Call">
     <h1>Friends Call</h1>
     <p>Welcome! Hang out with your friends in video calls and chat rooms.</p>
-    <button class="bigBtn" id="showSignup">Sign Up<​/button>
-    <button class="bigBtn alt" id="showLogin">Log In<​/button>
+    <button class="bigBtn" id="showSignup">Sign Up</button>
+    <button class="bigBtn alt" id="showLogin">Log In</button>
   </div>
 
   <div id="authBox">
@@ -823,28 +823,28 @@ const PAGE = String.raw`<!DOCTYPE html>
       <label for="suBday">Birthday (required)</label>
       <input id="suBday" type="date">
       <label for="suPass">Password (required, at least 8 characters)</label>
-      <div class="pwRow"><input id="suPass" type="password" autocomplete="new-password" maxlength="100"><button type="button" id="suPassEye">Show<​/button></div>
+      <div class="pwRow"><input id="suPass" type="password" autocomplete="new-password" maxlength="100"><button type="button" id="suPassEye">Show</button></div>
       <label for="suEmail">Email (optional)</label>
       <input id="suEmail" type="email" autocomplete="email" maxlength="200">
       <div id="authError"></div>
-      <button class="bigBtn" id="suGo" style="width:100%">Create Account<​/button>
-      <button class="linkBtn" id="suToLogin">I already have an account<​/button>
-      <button class="linkBtn" id="suBack">Back<​/button>
+      <button class="bigBtn" id="suGo" style="width:100%">Create Account</button>
+      <button class="linkBtn" id="suToLogin">I already have an account</button>
+      <button class="linkBtn" id="suBack">Back</button>
     </div>
     <div class="authCard" id="loginCard" style="display:none">
       <h2>Welcome back</h2>
       <label for="liUser">Username</label>
       <input id="liUser" autocomplete="username" maxlength="20">
       <label for="liPass">Password</label>
-      <div class="pwRow"><input id="liPass" type="password" autocomplete="current-password" maxlength="100"><button type="button" id="liPassEye">Show<​/button></div>
+      <div class="pwRow"><input id="liPass" type="password" autocomplete="current-password" maxlength="100"><button type="button" id="liPassEye">Show</button></div>
       <div id="authError2" style="color:#ff9b9b;min-height:20px;text-align:center;font-size:14px"></div>
-      <button class="bigBtn" id="liGo" style="width:100%">Log In<​/button>
-      <button class="linkBtn" id="liToSignup">Create an account<​/button>
-      <button class="linkBtn" id="liBack">Back<​/button>
+      <button class="bigBtn" id="liGo" style="width:100%">Log In</button>
+      <button class="linkBtn" id="liToSignup">Create an account</button>
+      <button class="linkBtn" id="liBack">Back</button>
     </div>
   </div>
 
-  <div id="accountBar"><span id="accountName"><​/span><button id="logoutBtn">Log out<​/button></div>
+  <div id="accountBar"><span id="accountName"></span><button id="logoutBtn">Log out</button></div>
 
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
@@ -871,7 +871,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       <div id="hello" style="font-size:15px;opacity:.9"></div>
       <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
       <input id="modCode" placeholder="Your mod code" style="display:none">
-      <label class="remember"><input type="checkbox" id="remember" checked> Remember me<​/label>
+      <label class="remember"><input type="checkbox" id="remember" checked> Remember me</label>
       <select id="room">
         <option value="room1">Room 1</option>
         <option value="room2">Room 2</option>
@@ -880,8 +880,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       <input id="code" placeholder="Room 3 code" style="display:none">
       <div id="roomList"></div>
       <div id="error"></div>
-      <button class="btn" id="go">Join call<​/button>
-      <button class="btn alt" id="chatOnly">Chat only<​/button>
+      <button class="btn" id="go">Join call</button>
+      <button class="btn alt" id="chatOnly">Chat only</button>
     </div>
   </div>
 
@@ -892,62 +892,62 @@ const PAGE = String.raw`<!DOCTYPE html>
       <div id="countdown"></div>
       <div id="santaBanner"></div>
       <div id="announceBanner"></div>
-      <div id="pollBox"><div class="q" id="pollQ"></div><div id="pollOpts"></div><button class="closeP" id="pollClose">Close poll<​/button></div>
+      <div id="pollBox"><div class="q" id="pollQ"></div><div id="pollOpts"></div><button class="closeP" id="pollClose">Close poll</button></div>
       <div id="videos"></div>
       <div id="controls">
         <div id="emojiPicker"></div>
         <div id="bgPanel">
-          <button id="bgNone">No background<​/button>
-          <button id="bgBlur">Blur background<​/button>
-          <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"><​/label>
+          <button id="bgNone">No background</button>
+          <button id="bgBlur">Blur background</button>
+          <label>Upload image<input type="file" id="bgFile" accept="image/*" style="display:none"></label>
           <div id="bgGallery" style="display:flex;flex-wrap:wrap;gap:8px;max-height:180px;overflow-y:auto;padding-top:6px"></div>
         </div>
         <div id="hostPanel">
-          <button class="xBtn" id="hostClose" title="Close host controls">X<​/button>
-          <button id="hpMute">Mute everyone<​/button>
-          <button id="hpCam">Turn off everyone's cameras<​/button>
-          <button id="hpShare">Block screen sharing for everyone<​/button>
-          <button id="hpChat">Lock the chat for everyone<​/button>
-          <button id="hpSanta">Pick a secret Santa<​/button>
-          <button id="hpAnnounce">Send an announcement<​/button>
-          <button id="hpPoll">Start a poll<​/button>
-          <button class="hunterOnly" id="hpMod">Mod person<​/button>
-          <button class="hunterOnly" id="hpUnmod">Unmod person<​/button>
-          <button class="hunterOnly" id="hpRoomCode">Change Room 3 password<​/button>
-          <div class="sectionTitle hunterOnly">Banned people<​/div>
+          <button class="xBtn" id="hostClose" title="Close host controls">X</button>
+          <button id="hpMute">Mute everyone</button>
+          <button id="hpCam">Turn off everyone's cameras</button>
+          <button id="hpShare">Block screen sharing for everyone</button>
+          <button id="hpChat">Lock the chat for everyone</button>
+          <button id="hpSanta">Pick a secret Santa</button>
+          <button id="hpAnnounce">Send an announcement</button>
+          <button id="hpPoll">Start a poll</button>
+          <button class="hunterOnly" id="hpMod">Mod person</button>
+          <button class="hunterOnly" id="hpUnmod">Unmod person</button>
+          <button class="hunterOnly" id="hpRoomCode">Change Room 3 password</button>
+          <div class="sectionTitle hunterOnly">Banned people</div>
           <div class="hunterOnly" id="bannedList"></div>
-          <div class="sectionTitle hunterOnly">Ban log<​/div>
+          <div class="sectionTitle hunterOnly">Ban log</div>
           <div class="hunterOnly" id="banLogList"></div>
         </div>
-        <button id="mute">Mute<​/button>
-        <button id="cam">Camera off<​/button>
+        <button id="mute">Mute</button>
+        <button id="cam">Camera off</button>
         <div id="colorPanel">
           <canvas id="colorWheel" width="180" height="180"></canvas>
           <input type="range" id="colorLight" min="20" max="80" value="50" style="width:180px">
-          <button class="goldBtn" id="goldBtn">Gold<​/button>
-          <button class="reset" id="colorReset">Reset color<​/button>
+          <button class="goldBtn" id="goldBtn">Gold</button>
+          <button class="reset" id="colorReset">Reset color</button>
         </div>
-        <button id="colorBtn">Color<​/button>
-        <button id="bgBtn">Background<​/button>
-        <button id="share">Share screen<​/button>
-        <button id="react">React<​/button>
-        <button id="chatBtn">Chat<​/button>
-        <button id="hostBtn">Host controls<​/button>
-        <button class="leave" id="leave">Leave<​/button>
+        <button id="colorBtn">Color</button>
+        <button id="bgBtn">Background</button>
+        <button id="share">Share screen</button>
+        <button id="react">React</button>
+        <button id="chatBtn">Chat</button>
+        <button id="hostBtn">Host controls</button>
+        <button class="leave" id="leave">Leave</button>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X<​/button><​span class="titleText" id="chatTitleText">Chat<​/span></div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
       <div id="messages"></div>
       <div id="typing"></div>
       <form id="chatForm">
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
-        <label id="picBtn" title="Send a picture">📷<input type="file" id="picFile" accept="image/*" style="display:none"><​/label>
-        <button type="submit">Send<​/button>
+        <label id="picBtn" title="Send a picture">📷<input type="file" id="picFile" accept="image/*" style="display:none"></label>
+        <button type="submit">Send</button>
       </form>
     </div>
   </div>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"><​/script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
   <script>
     /* ---- error catcher: shows any problem as red text on the screen ---- */
     window.addEventListener("error", function (e) {
@@ -1317,7 +1317,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><​span class='leavingBadge'>Leaving...<​/span><​span class='label'><​/span><​span class='micIcon'>\u{1F507}<​/span>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
         videos.appendChild(tile);
       }
       addHostBar(tile, id);
@@ -2180,9 +2180,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       };
       window.__peek = peek;
     })();
-  <​/script>
-<​/body>
-<​/html>`;
+  </script>
+</body>
+</html>`;
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const PORT = process.env.PORT || 3000;
