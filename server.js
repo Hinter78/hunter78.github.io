@@ -202,6 +202,167 @@ app.get("/api/me", async (req, res) => {
   } catch (e) { res.json({ user: null }); }
 });
 const server = http.createServer(app);
+// ---- STAGE 2: friends and saved direct messages ----
+async function setupFriendTables() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS friendships (
+      id SERIAL PRIMARY KEY,
+      requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      addressee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (requester_id, addressee_id)
+    );
+    CREATE TABLE IF NOT EXISTS direct_messages (
+      id SERIAL PRIMARY KEY,
+      sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      read_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS dm_pair_idx ON direct_messages (sender_id, receiver_id, created_at);
+  `);
+}
+
+async function needUser(req, res) {
+  try {
+    const u = await userFromRequest(req);
+    if (!u) { res.status(401).json({ error: "Please log in first." }); return null; }
+    return u;
+  } catch (e) {
+    res.status(500).json({ error: "Try again in a moment." });
+    return null;
+  }
+}
+
+// list: my friends, requests sent to me, and requests I sent
+app.get("/api/friends", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const r = await pool.query(
+      "SELECT f.id, f.status, f.requester_id, f.addressee_id, u.id AS other_id, u.username AS other_name FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END WHERE f.requester_id = $1 OR f.addressee_id = $1",
+      [me.id]
+    );
+    const onlineNames = new Set();
+    wss.clients.forEach((c) => { if (c.user && c.readyState === 1) onlineNames.add(c.user.id); });
+    const friends = [], incoming = [], outgoing = [];
+    r.rows.forEach((row) => {
+      const item = { friendshipId: row.id, userId: row.other_id, username: row.other_name, online: onlineNames.has(row.other_id) };
+      if (row.status === "accepted") friends.push(item);
+      else if (row.addressee_id === me.id) incoming.push(item);
+      else outgoing.push(item);
+    });
+    res.json({ friends, incoming, outgoing });
+  } catch (e) {
+    console.log("friends list error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+// send a friend request by username
+app.post("/api/friends/request", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const name = String((req.body && req.body.username) || "").trim().toLowerCase();
+    if (!name) return res.status(400).json({ error: "Type a username." });
+    const t = await pool.query("SELECT id, username, account_status FROM users WHERE username_lower = $1", [name]);
+    const target = t.rows[0];
+    if (!target || target.account_status === "banned") return res.status(404).json({ error: "No one has that username." });
+    if (target.id === me.id) return res.status(400).json({ error: "That is you." });
+    const existing = await pool.query(
+      "SELECT id, status, requester_id FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)",
+      [me.id, target.id]
+    );
+    if (existing.rows[0]) {
+      const ex = existing.rows[0];
+      if (ex.status === "accepted") return res.status(400).json({ error: "You are already friends." });
+      if (ex.requester_id === me.id) return res.status(400).json({ error: "You already sent a request." });
+      await pool.query("UPDATE friendships SET status = 'accepted' WHERE id = $1", [ex.id]);
+      return res.json({ ok: true, message: "You are now friends with " + target.username + "." });
+    }
+    await pool.query("INSERT INTO friendships (requester_id, addressee_id) VALUES ($1, $2)", [me.id, target.id]);
+    res.json({ ok: true, message: "Request sent to " + target.username + "." });
+  } catch (e) {
+    console.log("friend request error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+// accept, decline, cancel, or remove
+app.post("/api/friends/respond", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const id = Number(req.body && req.body.friendshipId);
+    const action = String((req.body && req.body.action) || "");
+    if (!Number.isInteger(id)) return res.status(400).json({ error: "Bad request." });
+    const f = await pool.query("SELECT * FROM friendships WHERE id = $1 AND (requester_id = $2 OR addressee_id = $2)", [id, me.id]);
+    const row = f.rows[0];
+    if (!row) return res.status(404).json({ error: "Not found." });
+    if (action === "accept") {
+      if (row.addressee_id !== me.id || row.status !== "pending") return res.status(400).json({ error: "Cannot accept that." });
+      await pool.query("UPDATE friendships SET status = 'accepted' WHERE id = $1", [id]);
+    } else if (action === "decline" || action === "cancel" || action === "remove") {
+      await pool.query("DELETE FROM friendships WHERE id = $1", [id]);
+    } else {
+      return res.status(400).json({ error: "Bad request." });
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    console.log("friend respond error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+async function areFriends(a, b) {
+  const r = await pool.query(
+    "SELECT 1 FROM friendships WHERE status = 'accepted' AND ((requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1))",
+    [a, b]
+  );
+  return r.rowCount > 0;
+}
+
+// read the saved messages with one friend
+app.get("/api/dm/:friendId", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const friendId = Number(req.params.friendId);
+    if (!Number.isInteger(friendId) || !(await areFriends(me.id, friendId))) return res.status(403).json({ error: "You can only message friends." });
+    const r = await pool.query(
+      "SELECT id, sender_id, body, created_at FROM direct_messages WHERE (sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1) ORDER BY created_at DESC LIMIT 100",
+      [me.id, friendId]
+    );
+    await pool.query("UPDATE direct_messages SET read_at = NOW() WHERE sender_id = $2 AND receiver_id = $1 AND read_at IS NULL", [me.id, friendId]);
+    res.json({ messages: r.rows.reverse().map((m) => ({ id: m.id, mine: m.sender_id === me.id, body: m.body, at: m.created_at })) });
+  } catch (e) {
+    console.log("dm read error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+// send a message to a friend, and push it live if they are online
+app.post("/api/dm/:friendId", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const friendId = Number(req.params.friendId);
+    const body = String((req.body && req.body.body) || "").trim().slice(0, 1000);
+    if (!body) return res.status(400).json({ error: "Type a message first." });
+    if (!Number.isInteger(friendId) || !(await areFriends(me.id, friendId))) return res.status(403).json({ error: "You can only message friends." });
+    const r = await pool.query("INSERT INTO direct_messages (sender_id, receiver_id, body) VALUES ($1, $2, $3) RETURNING id, created_at", [me.id, friendId, body]);
+    wss.clients.forEach((c) => {
+      if (c.user && c.user.id === friendId) send(c, { type: "dm", fromId: me.id, fromName: me.username, body, id: r.rows[0].id, at: r.rows[0].created_at });
+    });
+    res.json({ ok: true, id: r.rows[0].id, at: r.rows[0].created_at });
+  } catch (e) {
+    console.log("dm send error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
 const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
 
 const VALID_ROOMS = ["room1", "room2", "room3"];
