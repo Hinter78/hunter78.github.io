@@ -7,7 +7,7 @@ const bcrypt = require("bcryptjs");
 const { Pool } = require("pg");
 const { WebSocketServer } = require("ws");
 
-// ---- secrets now live in Render, not in this file ----
+// ---- secrets live in Render, not in this file ----
 const HUNTER_CODE = process.env.OWNER_CODE || "";
 const DEFAULT_ROOM3 = process.env.ROOM3_CODE || "1201";
 
@@ -46,6 +46,23 @@ async function setupDatabase() {
       detail TEXT,
       at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS friendships (
+      id SERIAL PRIMARY KEY,
+      requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      addressee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (requester_id, addressee_id)
+    );
+    CREATE TABLE IF NOT EXISTS direct_messages (
+      id SERIAL PRIMARY KEY,
+      sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      read_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS dm_pair_idx ON direct_messages (sender_id, receiver_id, created_at);
   `);
 }
 
@@ -201,30 +218,11 @@ app.get("/api/me", async (req, res) => {
     res.json({ user: publicUser(u) });
   } catch (e) { res.json({ user: null }); }
 });
-const server = http.createServer(app);
-// ---- STAGE 2: friends and saved direct messages ----
-async function setupFriendTables() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS friendships (
-      id SERIAL PRIMARY KEY,
-      requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      addressee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      UNIQUE (requester_id, addressee_id)
-    );
-    CREATE TABLE IF NOT EXISTS direct_messages (
-      id SERIAL PRIMARY KEY,
-      sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      body TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      read_at TIMESTAMPTZ
-    );
-    CREATE INDEX IF NOT EXISTS dm_pair_idx ON direct_messages (sender_id, receiver_id, created_at);
-  `);
-}
 
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
+
+// ---- friends and saved direct messages ----
 async function needUser(req, res) {
   try {
     const u = await userFromRequest(req);
@@ -236,7 +234,6 @@ async function needUser(req, res) {
   }
 }
 
-// list: my friends, requests sent to me, and requests I sent
 app.get("/api/friends", async (req, res) => {
   const me = await needUser(req, res);
   if (!me) return;
@@ -245,11 +242,11 @@ app.get("/api/friends", async (req, res) => {
       "SELECT f.id, f.status, f.requester_id, f.addressee_id, u.id AS other_id, u.username AS other_name FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END WHERE f.requester_id = $1 OR f.addressee_id = $1",
       [me.id]
     );
-    const onlineNames = new Set();
-    wss.clients.forEach((c) => { if (c.user && c.readyState === 1) onlineNames.add(c.user.id); });
+    const onlineIds = new Set();
+    wss.clients.forEach((c) => { if (c.user && c.readyState === 1) onlineIds.add(c.user.id); });
     const friends = [], incoming = [], outgoing = [];
     r.rows.forEach((row) => {
-      const item = { friendshipId: row.id, userId: row.other_id, username: row.other_name, online: onlineNames.has(row.other_id) };
+      const item = { friendshipId: row.id, userId: row.other_id, username: row.other_name, online: onlineIds.has(row.other_id) };
       if (row.status === "accepted") friends.push(item);
       else if (row.addressee_id === me.id) incoming.push(item);
       else outgoing.push(item);
@@ -261,7 +258,6 @@ app.get("/api/friends", async (req, res) => {
   }
 });
 
-// send a friend request by username
 app.post("/api/friends/request", async (req, res) => {
   const me = await needUser(req, res);
   if (!me) return;
@@ -291,7 +287,6 @@ app.post("/api/friends/request", async (req, res) => {
   }
 });
 
-// accept, decline, cancel, or remove
 app.post("/api/friends/respond", async (req, res) => {
   const me = await needUser(req, res);
   if (!me) return;
@@ -325,7 +320,6 @@ async function areFriends(a, b) {
   return r.rowCount > 0;
 }
 
-// read the saved messages with one friend
 app.get("/api/dm/:friendId", async (req, res) => {
   const me = await needUser(req, res);
   if (!me) return;
@@ -344,7 +338,6 @@ app.get("/api/dm/:friendId", async (req, res) => {
   }
 });
 
-// send a message to a friend, and push it live if they are online
 app.post("/api/dm/:friendId", async (req, res) => {
   const me = await needUser(req, res);
   if (!me) return;
@@ -355,7 +348,7 @@ app.post("/api/dm/:friendId", async (req, res) => {
     if (!Number.isInteger(friendId) || !(await areFriends(me.id, friendId))) return res.status(403).json({ error: "You can only message friends." });
     const r = await pool.query("INSERT INTO direct_messages (sender_id, receiver_id, body) VALUES ($1, $2, $3) RETURNING id, created_at", [me.id, friendId, body]);
     wss.clients.forEach((c) => {
-      if (c.user && c.user.id === friendId) send(c, { type: "dm", fromId: me.id, fromName: me.username, body, id: r.rows[0].id, at: r.rows[0].created_at });
+      if (c.user && c.user.id === friendId && c.readyState === 1) c.send(JSON.stringify({ type: "dm", fromId: me.id, fromName: me.username, body, id: r.rows[0].id, at: r.rows[0].created_at }));
     });
     res.json({ ok: true, id: r.rows[0].id, at: r.rows[0].created_at });
   } catch (e) {
@@ -363,8 +356,6 @@ app.post("/api/dm/:friendId", async (req, res) => {
     res.status(500).json({ error: "Try again in a moment." });
   }
 });
-const wss = new WebSocketServer({ server, maxPayload: 4 * 1024 * 1024 });
-
 const VALID_ROOMS = ["room1", "room2", "room3"];
 const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
 const MAX_HISTORY = 40;
@@ -789,17 +780,18 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Friends Call</title>
+  <title>Friends Call</title>
   <style>
     :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; --accent: #5b6cff; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
 
-    /* ---- new: welcome, sign up, log in ---- */
+    /* ---- logo: shown whole, no box, no crop ---- */
+    .logoImg { display: block; width: auto; height: auto; max-width: 220px; max-height: 120px; object-fit: contain; border-radius: 0; box-shadow: none; background: none; }
+
+    /* ---- welcome, sign up, log in ---- */
     #welcome, #authBox { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 16px; padding: 20px; background: radial-gradient(circle at 30% 20%, #23284a 0%, #14161f 60%); color: #fff; overflow-y: auto; }
-    #welcome img.logo, #authBox img.logo { width: 120px; height: 120px; border-radius: 28px; object-fit: cover; box-shadow: 0 8px 30px rgba(91,108,255,.45); animation: pop .5s ease-out; }
-    @keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     #welcome h1 { margin: 0; font-size: 34px; }
     #welcome p { margin: 0; opacity: .8; max-width: 340px; text-align: center; line-height: 1.5; }
     .bigBtn { width: 270px; padding: 14px 18px; border: none; border-radius: 30px; font-size: 17px; font-weight: bold; cursor: pointer; color: #fff; background: var(--accent); transition: transform .15s, filter .15s; }
@@ -817,11 +809,40 @@ const PAGE = String.raw`<!DOCTYPE html>
     .linkBtn { background: none; border: none; color: #8fa0ff; cursor: pointer; font-size: 14px; text-decoration: underline; }
     #authError { color: #ff9b9b; min-height: 20px; text-align: center; font-size: 14px; }
 
-    /* ---- new: signed-in bar on the join screen ---- */
+    /* ---- top bar on the join screen ---- */
     #accountBar { position: fixed; top: 12px; right: 12px; z-index: 25; display: none; align-items: center; gap: 8px; background: var(--panel2); padding: 6px 8px 6px 14px; border-radius: 24px; font-size: 14px; }
     #accountBar button { border: none; border-radius: 16px; padding: 6px 12px; background: #d9435a; color: #fff; cursor: pointer; font-size: 13px; }
+    #accountBar button.friendsOpen { background: #5b6cff; position: relative; }
+    #accountBar .dot { display: none; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #3bff6a; }
 
-    /* ---- your existing call styles, unchanged ---- */
+    /* ---- friends and messages panel ---- */
+    #friendsPanel { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100%; z-index: 60; background: var(--panel); color: var(--text); border-left: 1px solid var(--border); flex-direction: column; box-shadow: -8px 0 30px rgba(0,0,0,.4); }
+    #friendsPanel .fpHead { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: bold; }
+    #friendsPanel .fpHead button { border: none; border-radius: 50%; width: 28px; height: 28px; background: #d9435a; color: #fff; cursor: pointer; }
+    #friendsPanel .fpBody { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+    #friendsPanel h4 { margin: 8px 0 2px; font-size: 13px; opacity: .8; }
+    #friendsPanel .addRow { display: flex; gap: 6px; }
+    #friendsPanel .addRow input { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
+    #friendsPanel button.small { border: none; border-radius: 8px; padding: 8px 12px; background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; }
+    #friendsPanel button.small.red { background: #d9435a; }
+    #friendsPanel button.small.grey { background: var(--panel2); color: var(--text); }
+    #friendsPanel .frow { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--panel2); padding: 8px 10px; border-radius: 10px; }
+    #friendsPanel .frow .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    #friendsPanel .frow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #friendsPanel .status { width: 10px; height: 10px; border-radius: 50%; background: #777; flex-shrink: 0; }
+    #friendsPanel .status.on { background: #3bff6a; box-shadow: 0 0 6px #3bff6a; }
+    #friendsPanel .btns { display: flex; gap: 4px; flex-shrink: 0; }
+    #friendsMsg { font-size: 13px; min-height: 18px; }
+    #dmView { display: none; flex-direction: column; flex: 1; min-height: 0; }
+    #dmView .dmTop { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+    #dmMessages { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+    .dmBubble { max-width: 80%; padding: 7px 11px; border-radius: 14px; word-wrap: break-word; background: var(--panel2); align-self: flex-start; }
+    .dmBubble.mine { background: var(--accent); color: #fff; align-self: flex-end; }
+    #dmForm { display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); }
+    #dmInput { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
+    #dmForm button { border: none; border-radius: 8px; padding: 10px 14px; background: var(--accent); color: #fff; cursor: pointer; }
+
+    /* ---- your existing call styles ---- */
     #themeBtn { position: fixed; top: 52px; left: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
     #timer { position: fixed; top: 14px; left: 12px; z-index: 20; padding: 6px 14px; border-radius: 20px; background: var(--panel2); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; display: none; }
     #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #060b24 0%, #14224f 55%, #2c3e73 100%); color: #fff; }
@@ -910,7 +931,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     #picBtn { display: flex; align-items: center; padding: 0 10px; border-radius: 8px; background: var(--panel2); cursor: pointer; font-size: 18px; }
     .msg img { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border-radius: 8px; }
     #chatForm button { flex-shrink: 0; padding: 10px 14px; border: none; border-radius: 8px; background: #5b6cff; color: #fff; cursor: pointer; }
-    #toasts { position: fixed; top: 14px; right: 14px; z-index: 30; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    #toasts { position: fixed; top: 14px; right: 14px; z-index: 70; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
     .toast { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 5px solid #5b6cff; padding: 10px 14px; border-radius: 10px; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: toastIn .25s ease-out, toastOut .4s ease-in 3.6s forwards; }
     .toast b { display: block; font-size: 13px; margin-bottom: 2px; }
     @keyframes toastIn { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
@@ -965,9 +986,8 @@ const PAGE = String.raw`<!DOCTYPE html>
   </style>
 </head>
 <body>
-
   <div id="welcome">
-    <img class="logo" src="/logo.png" alt="Friends Call">
+    <img class="logoImg" src="/logo.png" alt="Friends Call">
     <h1>Friends Call</h1>
     <p>Welcome! Hang out with your friends in video calls and chat rooms.</p>
     <button class="bigBtn" id="showSignup">Sign Up</button>
@@ -975,7 +995,7 @@ const PAGE = String.raw`<!DOCTYPE html>
   </div>
 
   <div id="authBox">
-    <img class="logo" src="/logo.png" alt="Friends Call" style="width:80px;height:80px;border-radius:20px">
+    <img class="logoImg" src="/logo.png" alt="Friends Call" style="max-height:80px">
     <div class="authCard" id="signupCard" style="display:none">
       <h2>Create your account</h2>
       <label for="suUser">Username (required)</label>
@@ -1005,12 +1025,31 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
 
-  <div id="accountBar"><span id="accountName"></span><button id="logoutBtn">Log out</button></div>
+  <div id="accountBar"><span id="accountName"></span><button class="friendsOpen" id="friendsBtn">Friends<span class="dot" id="friendsDot"></span></button><button id="logoutBtn">Log out</button></div>
+
+  <div id="friendsPanel">
+    <div class="fpHead"><span id="fpTitle">Friends</span><button id="fpClose">X</button></div>
+    <div class="fpBody" id="fpBody">
+      <div class="addRow"><input id="addFriendInput" placeholder="Add a friend by username" maxlength="20"><button class="small" id="addFriendBtn">Add</button></div>
+      <div id="friendsMsg"></div>
+      <h4>Requests for you</h4>
+      <div id="incomingList"></div>
+      <h4>Your friends</h4>
+      <div id="friendList"></div>
+      <h4>Requests you sent</h4>
+      <div id="outgoingList"></div>
+    </div>
+    <div id="dmView">
+      <div class="dmTop"><button class="small grey" id="dmBack">Back</button><b id="dmWith"></b></div>
+      <div id="dmMessages"></div>
+      <form id="dmForm"><input id="dmInput" placeholder="Type a message" autocomplete="off" maxlength="1000"><button type="submit">Send</button></form>
+    </div>
+  </div>
 
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
   <div id="toasts"></div>
-    <div id="join" style="display:none">
+  <div id="join" style="display:none">
     <div class="lights" id="lights"></div>
     <div class="snow" id="snow"></div>
     <div class="village">
@@ -1027,7 +1066,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
 
     <div class="box">
-      <img src="/logo.png" alt="Friends Call" style="width:72px;height:72px;border-radius:18px;object-fit:cover">
+      <img class="logoImg" src="/logo.png" alt="Friends Call" style="max-height:90px">
       <h1>Friends Call</h1>
       <div id="hello" style="font-size:15px;opacity:.9"></div>
       <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
@@ -1109,7 +1148,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
-  <script>
+    <script>
     /* ---- error catcher: shows any problem as red text on the screen ---- */
     window.addEventListener("error", function (e) {
       var d = document.createElement("div");
@@ -1123,7 +1162,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       d.textContent = "PROMISE ERROR: " + (e.reason && e.reason.message ? e.reason.message : e.reason);
       document.body.appendChild(d);
     });
-    /* ---- NEW: accounts. Decides which screen to show: welcome, sign up, log in, or the join screen ---- */
+
+    /* ---- accounts: decides which screen to show ---- */
     let currentUser = null;
     const nameColors = {};
     const $ = (id) => document.getElementById(id);
@@ -1135,6 +1175,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       $("join").style.display = which === "join" ? "flex" : "none";
       $("accountBar").style.display = which === "join" ? "flex" : "none";
       $("themeBtn").style.display = which === "join" ? "block" : "none";
+      if (which !== "join") $("friendsPanel").style.display = "none";
     }
     function enterApp(user) {
       currentUser = user;
@@ -1142,9 +1183,16 @@ const PAGE = String.raw`<!DOCTYPE html>
       $("accountName").textContent = user.username;
       showOnly("join");
       updateHunterBox();
+      connectLive();
     }
     async function api(path, body) {
       const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+      let data = {};
+      try { data = await r.json(); } catch (e) {}
+      return { ok: r.ok, data };
+    }
+    async function getJson(path) {
+      const r = await fetch(path);
       let data = {};
       try { data = await r.json(); } catch (e) {}
       return { ok: r.ok, data };
@@ -1166,7 +1214,6 @@ const PAGE = String.raw`<!DOCTYPE html>
     wireEye("suPassEye", "suPass");
     wireEye("liPassEye", "liPass");
 
-    // username availability, checked as you type
     let nameTimer = null;
     $("suUser").addEventListener("input", () => {
       const hint = $("suUserHint");
@@ -1216,6 +1263,113 @@ const PAGE = String.raw`<!DOCTYPE html>
       await api("/api/logout");
       location.reload();
     };
+
+    /* ---- friends and saved messages ---- */
+    let openFriend = null;
+    let liveSocket = null;
+    function connectLive() {
+      if (liveSocket) return;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      liveSocket = new WebSocket(proto + "://" + location.host);
+      liveSocket.onmessage = (e) => {
+        let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+        if (m.type === "dm") onIncomingDm(m);
+      };
+      liveSocket.onclose = () => { liveSocket = null; setTimeout(() => { if (currentUser) connectLive(); }, 3000); };
+    }
+    function addBubble(text, mine) {
+      const b = document.createElement("div");
+      b.className = "dmBubble" + (mine ? " mine" : "");
+      b.textContent = text;
+      $("dmMessages").appendChild(b);
+      $("dmMessages").scrollTop = $("dmMessages").scrollHeight;
+    }
+    function onIncomingDm(m) {
+      if (openFriend && openFriend.userId === m.fromId && $("friendsPanel").style.display === "flex") {
+        addBubble(m.body, false);
+        fetch("/api/dm/" + m.fromId);
+      } else {
+        $("friendsDot").style.display = "block";
+        showToast(m.fromName, m.body);
+      }
+    }
+    function friendRow(item, buttons) {
+      const row = document.createElement("div");
+      row.className = "frow";
+      const who = document.createElement("div");
+      who.className = "who";
+      const st = document.createElement("span");
+      st.className = "status" + (item.online ? " on" : "");
+      const nm = document.createElement("span");
+      nm.className = "name";
+      nm.textContent = item.username;
+      who.appendChild(st); who.appendChild(nm);
+      const btns = document.createElement("div");
+      btns.className = "btns";
+      buttons.forEach(([label, cls, fn]) => {
+        const b = document.createElement("button");
+        b.className = "small " + cls;
+        b.textContent = label;
+        b.onclick = fn;
+        btns.appendChild(b);
+      });
+      row.appendChild(who); row.appendChild(btns);
+      return row;
+    }
+    async function respond(friendshipId, action) {
+      await api("/api/friends/respond", { friendshipId, action });
+      loadFriends();
+    }
+    async function loadFriends() {
+      const res = await getJson("/api/friends");
+      if (!res.ok) { $("friendsMsg").textContent = res.data.error || "Could not load friends."; return; }
+      const inc = $("incomingList"), fr = $("friendList"), out = $("outgoingList");
+      inc.innerHTML = ""; fr.innerHTML = ""; out.innerHTML = "";
+      res.data.incoming.forEach((i) => inc.appendChild(friendRow(i, [["Accept", "", () => respond(i.friendshipId, "accept")], ["Decline", "red", () => respond(i.friendshipId, "decline")]])));
+      res.data.friends.forEach((i) => fr.appendChild(friendRow(i, [["Message", "", () => openDm(i)], ["Remove", "red", () => { if (confirm("Remove " + i.username + " as a friend?")) respond(i.friendshipId, "remove"); }]])));
+      res.data.outgoing.forEach((i) => out.appendChild(friendRow(i, [["Cancel", "grey", () => respond(i.friendshipId, "cancel")]])));
+      if (!res.data.incoming.length) inc.textContent = "None right now.";
+      if (!res.data.friends.length) fr.textContent = "No friends yet. Add one above.";
+      if (!res.data.outgoing.length) out.textContent = "None.";
+      $("friendsDot").style.display = res.data.incoming.length ? "block" : "none";
+    }
+    async function openDm(friend) {
+      openFriend = friend;
+      $("fpBody").style.display = "none";
+      $("dmView").style.display = "flex";
+      $("dmWith").textContent = friend.username;
+      $("dmMessages").innerHTML = "";
+      const res = await getJson("/api/dm/" + friend.userId);
+      if (!res.ok) { addBubble(res.data.error || "Could not load messages.", false); return; }
+      res.data.messages.forEach((m) => addBubble(m.body, m.mine));
+    }
+    $("dmBack").onclick = () => { openFriend = null; $("dmView").style.display = "none"; $("fpBody").style.display = "flex"; loadFriends(); };
+    $("dmForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $("dmInput").value.trim();
+      if (!text || !openFriend) return;
+      $("dmInput").value = "";
+      const res = await api("/api/dm/" + openFriend.userId, { body: text });
+      if (res.ok) addBubble(text, true); else showToast("Message", res.data.error || "Could not send.");
+    };
+    $("friendsBtn").onclick = () => {
+      $("friendsPanel").style.display = "flex";
+      $("friendsDot").style.display = "none";
+      openFriend = null;
+      $("dmView").style.display = "none";
+      $("fpBody").style.display = "flex";
+      loadFriends();
+    };
+    $("fpClose").onclick = () => { $("friendsPanel").style.display = "none"; openFriend = null; };
+    $("addFriendBtn").onclick = async () => {
+      const name = $("addFriendInput").value.trim();
+      if (!name) return;
+      const res = await api("/api/friends/request", { username: name });
+      $("friendsMsg").textContent = res.ok ? (res.data.message || "Done.") : (res.data.error || "Could not add.");
+      if (res.ok) { $("addFriendInput").value = ""; loadFriends(); }
+    };
+    $("addFriendInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addFriendBtn").click(); });
+
     // when someone comes back, stay logged in
     (async function startUp() {
       try {
@@ -1224,8 +1378,237 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (d.user) enterApp(d.user); else showOnly("welcome");
       } catch (e) { showOnly("welcome"); }
     })();
+      <script>
+    /* ---- error catcher: shows any problem as red text on the screen ---- */
+    window.addEventListener("error", function (e) {
+      var d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:99999;background:#b00020;color:#fff;padding:12px;font:14px monospace;white-space:pre-wrap";
+      d.textContent = "PAGE ERROR: " + e.message + " (line " + e.lineno + ")";
+      document.body.appendChild(d);
+    });
+    window.addEventListener("unhandledrejection", function (e) {
+      var d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b00020;color:#fff;padding:12px;font:14px monospace;white-space:pre-wrap";
+      d.textContent = "PROMISE ERROR: " + (e.reason && e.reason.message ? e.reason.message : e.reason);
+      document.body.appendChild(d);
+    });
 
-    /* ---- your existing call code. The only change: your name now comes from your account ---- */
+    /* ---- accounts: decides which screen to show ---- */
+    let currentUser = null;
+    const nameColors = {};
+    const $ = (id) => document.getElementById(id);
+    function showOnly(which) {
+      $("welcome").style.display = which === "welcome" ? "flex" : "none";
+      $("authBox").style.display = (which === "signup" || which === "login") ? "flex" : "none";
+      $("signupCard").style.display = which === "signup" ? "flex" : "none";
+      $("loginCard").style.display = which === "login" ? "flex" : "none";
+      $("join").style.display = which === "join" ? "flex" : "none";
+      $("accountBar").style.display = which === "join" ? "flex" : "none";
+      $("themeBtn").style.display = which === "join" ? "block" : "none";
+      if (which !== "join") $("friendsPanel").style.display = "none";
+    }
+    function enterApp(user) {
+      currentUser = user;
+      $("hello").textContent = "Signed in as " + user.username;
+      $("accountName").textContent = user.username;
+      showOnly("join");
+      updateHunterBox();
+      connectLive();
+    }
+    async function api(path, body) {
+      const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+      let data = {};
+      try { data = await r.json(); } catch (e) {}
+      return { ok: r.ok, data };
+    }
+    async function getJson(path) {
+      const r = await fetch(path);
+      let data = {};
+      try { data = await r.json(); } catch (e) {}
+      return { ok: r.ok, data };
+    }
+    $("showSignup").onclick = () => showOnly("signup");
+    $("showLogin").onclick = () => showOnly("login");
+    $("suToLogin").onclick = () => showOnly("login");
+    $("liToSignup").onclick = () => showOnly("signup");
+    $("suBack").onclick = () => showOnly("welcome");
+    $("liBack").onclick = () => showOnly("welcome");
+    function wireEye(btnId, inputId) {
+      $(btnId).onclick = () => {
+        const i = $(inputId);
+        const show = i.type === "password";
+        i.type = show ? "text" : "password";
+        $(btnId).textContent = show ? "Hide" : "Show";
+      };
+    }
+    wireEye("suPassEye", "suPass");
+    wireEye("liPassEye", "liPass");
+
+    let nameTimer = null;
+    $("suUser").addEventListener("input", () => {
+      const hint = $("suUserHint");
+      const n = $("suUser").value.trim();
+      clearTimeout(nameTimer);
+      if (!n) { hint.textContent = ""; hint.className = "hint"; return; }
+      hint.textContent = "Checking..."; hint.className = "hint";
+      nameTimer = setTimeout(async () => {
+        try {
+          const r = await fetch("/api/username-check?name=" + encodeURIComponent(n));
+          const d = await r.json();
+          if (d.ok) { hint.textContent = "That name is available."; hint.className = "hint good"; }
+          else { hint.textContent = d.reason || "Not available."; hint.className = "hint bad"; }
+        } catch (e) { hint.textContent = ""; }
+      }, 350);
+    });
+
+    $("suGo").onclick = async () => {
+      const err = $("authError");
+      err.textContent = "";
+      const username = $("suUser").value.trim();
+      const birthday = $("suBday").value;
+      const password = $("suPass").value;
+      const email = $("suEmail").value.trim();
+      if (!username || !birthday || !password) { err.textContent = "Username, birthday, and password are required."; return; }
+      $("suGo").disabled = true;
+      const res = await api("/api/signup", { username, birthday, password, email });
+      $("suGo").disabled = false;
+      if (!res.ok) { err.textContent = res.data.error || "Could not create the account."; return; }
+      enterApp(res.data.user);
+    };
+    $("liGo").onclick = async () => {
+      const err = $("authError2");
+      err.textContent = "";
+      const username = $("liUser").value.trim();
+      const password = $("liPass").value;
+      if (!username || !password) { err.textContent = "Enter your username and password."; return; }
+      $("liGo").disabled = true;
+      const res = await api("/api/login", { username, password });
+      $("liGo").disabled = false;
+      if (!res.ok) { err.textContent = res.data.error || "Could not log in."; return; }
+      enterApp(res.data.user);
+    };
+    ["liUser", "liPass"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("liGo").click(); }));
+    ["suUser", "suBday", "suPass", "suEmail"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("suGo").click(); }));
+    $("logoutBtn").onclick = async () => {
+      await api("/api/logout");
+      location.reload();
+    };
+
+    /* ---- friends and saved messages ---- */
+    let openFriend = null;
+    let liveSocket = null;
+    function connectLive() {
+      if (liveSocket) return;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      liveSocket = new WebSocket(proto + "://" + location.host);
+      liveSocket.onmessage = (e) => {
+        let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+        if (m.type === "dm") onIncomingDm(m);
+      };
+      liveSocket.onclose = () => { liveSocket = null; setTimeout(() => { if (currentUser) connectLive(); }, 3000); };
+    }
+    function addBubble(text, mine) {
+      const b = document.createElement("div");
+      b.className = "dmBubble" + (mine ? " mine" : "");
+      b.textContent = text;
+      $("dmMessages").appendChild(b);
+      $("dmMessages").scrollTop = $("dmMessages").scrollHeight;
+    }
+    function onIncomingDm(m) {
+      if (openFriend && openFriend.userId === m.fromId && $("friendsPanel").style.display === "flex") {
+        addBubble(m.body, false);
+        fetch("/api/dm/" + m.fromId);
+      } else {
+        $("friendsDot").style.display = "block";
+        showToast(m.fromName, m.body);
+      }
+    }
+    function friendRow(item, buttons) {
+      const row = document.createElement("div");
+      row.className = "frow";
+      const who = document.createElement("div");
+      who.className = "who";
+      const st = document.createElement("span");
+      st.className = "status" + (item.online ? " on" : "");
+      const nm = document.createElement("span");
+      nm.className = "name";
+      nm.textContent = item.username;
+      who.appendChild(st); who.appendChild(nm);
+      const btns = document.createElement("div");
+      btns.className = "btns";
+      buttons.forEach(([label, cls, fn]) => {
+        const b = document.createElement("button");
+        b.className = "small " + cls;
+        b.textContent = label;
+        b.onclick = fn;
+        btns.appendChild(b);
+      });
+      row.appendChild(who); row.appendChild(btns);
+      return row;
+    }
+    async function respond(friendshipId, action) {
+      await api("/api/friends/respond", { friendshipId, action });
+      loadFriends();
+    }
+    async function loadFriends() {
+      const res = await getJson("/api/friends");
+      if (!res.ok) { $("friendsMsg").textContent = res.data.error || "Could not load friends."; return; }
+      const inc = $("incomingList"), fr = $("friendList"), out = $("outgoingList");
+      inc.innerHTML = ""; fr.innerHTML = ""; out.innerHTML = "";
+      res.data.incoming.forEach((i) => inc.appendChild(friendRow(i, [["Accept", "", () => respond(i.friendshipId, "accept")], ["Decline", "red", () => respond(i.friendshipId, "decline")]])));
+      res.data.friends.forEach((i) => fr.appendChild(friendRow(i, [["Message", "", () => openDm(i)], ["Remove", "red", () => { if (confirm("Remove " + i.username + " as a friend?")) respond(i.friendshipId, "remove"); }]])));
+      res.data.outgoing.forEach((i) => out.appendChild(friendRow(i, [["Cancel", "grey", () => respond(i.friendshipId, "cancel")]])));
+      if (!res.data.incoming.length) inc.textContent = "None right now.";
+      if (!res.data.friends.length) fr.textContent = "No friends yet. Add one above.";
+      if (!res.data.outgoing.length) out.textContent = "None.";
+      $("friendsDot").style.display = res.data.incoming.length ? "block" : "none";
+    }
+    async function openDm(friend) {
+      openFriend = friend;
+      $("fpBody").style.display = "none";
+      $("dmView").style.display = "flex";
+      $("dmWith").textContent = friend.username;
+      $("dmMessages").innerHTML = "";
+      const res = await getJson("/api/dm/" + friend.userId);
+      if (!res.ok) { addBubble(res.data.error || "Could not load messages.", false); return; }
+      res.data.messages.forEach((m) => addBubble(m.body, m.mine));
+    }
+    $("dmBack").onclick = () => { openFriend = null; $("dmView").style.display = "none"; $("fpBody").style.display = "flex"; loadFriends(); };
+    $("dmForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $("dmInput").value.trim();
+      if (!text || !openFriend) return;
+      $("dmInput").value = "";
+      const res = await api("/api/dm/" + openFriend.userId, { body: text });
+      if (res.ok) addBubble(text, true); else showToast("Message", res.data.error || "Could not send.");
+    };
+    $("friendsBtn").onclick = () => {
+      $("friendsPanel").style.display = "flex";
+      $("friendsDot").style.display = "none";
+      openFriend = null;
+      $("dmView").style.display = "none";
+      $("fpBody").style.display = "flex";
+      loadFriends();
+    };
+    $("fpClose").onclick = () => { $("friendsPanel").style.display = "none"; openFriend = null; };
+    $("addFriendBtn").onclick = async () => {
+      const name = $("addFriendInput").value.trim();
+      if (!name) return;
+      const res = await api("/api/friends/request", { username: name });
+      $("friendsMsg").textContent = res.ok ? (res.data.message || "Done.") : (res.data.error || "Could not add.");
+      if (res.ok) { $("addFriendInput").value = ""; loadFriends(); }
+    };
+    $("addFriendInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addFriendBtn").click(); });
+
+    // when someone comes back, stay logged in
+    (async function startUp() {
+      try {
+        const r = await fetch("/api/me");
+        const d = await r.json();
+        if (d.user) enterApp(d.user); else showOnly("welcome");
+      } catch (e) { showOnly("welcome"); }
+    })();
+        /* ---- your existing call code. Your name comes from your account ---- */
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
@@ -1389,7 +1772,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       codeInput.style.display = roomSelect.value === "room3" ? "block" : "none";
       errorBox.textContent = "";
     };
-        const peers = {};
+
+    const peers = {};
     let ws, rawStream, localStream, myId, myName = "", screenStream = null, chatOnlyMode = false;
     let isHost = false, isFullHost = false;
     let hostForced = { mute: false, cam: false, share: false, chat: false };
@@ -2004,6 +2388,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         roomLocks = msg.locks || roomLocks;
         document.getElementById("join").style.display = "none";
         document.getElementById("accountBar").style.display = "none";
+        document.getElementById("friendsPanel").style.display = "none";
         document.getElementById("call").style.display = "flex";
         document.getElementById("chatTitleText").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
         startTimer(msg.startedAt || Date.now());
@@ -2344,6 +2729,7 @@ const PAGE = String.raw`<!DOCTYPE html>
   </script>
 </body>
 </html>`;
+
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
 const PORT = process.env.PORT || 3000;
