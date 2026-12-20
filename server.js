@@ -132,7 +132,7 @@ app.use(express.json({ limit: "100kb" }));
 
 // your logo, served from the top folder next to server.js
 app.get("/logo.png", (req, res) => {
-  const file = path.join(__dirname, "278EC0F3-6F36-44B7-A150-2277A21DB08D.png");
+  const file = path.join(__dirname, "E17EEA90-87A8-435F-9F4A-42B687770C4D.png");
   if (fs.existsSync(file)) res.sendFile(file); else res.status(404).end();
 });
 
