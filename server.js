@@ -486,7 +486,7 @@ wss.on("connection", (ws, req) => {
       if (!VALID_ROOMS.includes(msg.room)) return;
       const deviceId = String(msg.deviceId || "").slice(0, 80);
       if (deviceId && saved.banned.some((b) => b.deviceId === deviceId)) {
-        send(ws, { type: "error", message: "You have been banned from Friends Call." });
+        send(ws, { type: "error", message: "You have been banned from Ping Pal." });
         return;
       }
       if (msg.room === "room3" && msg.code !== saved.room3Code) {
@@ -780,7 +780,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Friends Call</title>
+  <title>Ping Pal</title>
   <style>
     :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; --accent: #5b6cff; }
     body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
@@ -987,15 +987,15 @@ const PAGE = String.raw`<!DOCTYPE html>
 </head>
 <body>
   <div id="welcome">
-    <img class="logoImg" src="/logo.png" alt="Friends Call">
-    <h1>Friends Call</h1>
+    <img class="logoImg" src="/logo.png" alt="Ping Pal">
+    <h1>Ping Pal</h1>
     <p>Welcome! Hang out with your friends in video calls and chat rooms.</p>
     <button class="bigBtn" id="showSignup">Sign Up</button>
     <button class="bigBtn alt" id="showLogin">Log In</button>
   </div>
 
   <div id="authBox">
-    <img class="logoImg" src="/logo.png" alt="Friends Call" style="max-height:80px">
+    <img class="logoImg" src="/logo.png" alt="Ping Pal" style="max-height:80px">
     <div class="authCard" id="signupCard" style="display:none">
       <h2>Create your account</h2>
       <label for="suUser">Username (required)</label>
@@ -1066,8 +1066,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
 
     <div class="box">
-      <img class="logoImg" src="/logo.png" alt="Friends Call" style="max-height:90px">
-      <h1>Friends Call</h1>
+      <img class="logoImg" src="/logo.png" alt="Ping Pal" style="max-height:90px">
+      <h1>Ping Pal</h1>
       <div id="hello" style="font-size:15px;opacity:.9"></div>
       <input id="hunterCode" placeholder="Special code for Hunter" style="display:none">
       <input id="modCode" placeholder="Your mod code" style="display:none">
