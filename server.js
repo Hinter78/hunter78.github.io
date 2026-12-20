@@ -987,8 +987,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 </head>
 <body>
   <div id="welcome">
-    <img class="logoImg" src="/logo.png" alt="Ping Pal">
-    <h1>Ping Pal</h1>
+    <h1>Ping-Pal</h1>
     <p>Welcome! Hang out with your friends in video calls and chat rooms.</p>
     <button class="bigBtn" id="showSignup">Sign Up</button>
     <button class="bigBtn alt" id="showLogin">Log In</button>
