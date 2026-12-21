@@ -1001,7 +1001,7 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-<​title>Ping-Pal<​/title>
+  <​title>Ping-Pal<​/title>
   <style>
     :root { --bg: #120f2b; --text: #fff; --panel: #1b1740; --panel2: #2d2766; --border: #3a3380; --input-bg: #fff; --input-text: #111; --accent: #7a5cff; --accent2: #4a90ff; }
     body.light { --bg: #eeeaff; --text: #1a1440; --panel: #ffffff; --panel2: #e3dcff; --border: #cdc4f5; --input-bg: #fff; --input-text: #111; }
