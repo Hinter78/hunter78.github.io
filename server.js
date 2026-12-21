@@ -63,6 +63,35 @@ async function setupDatabase() {
       read_at TIMESTAMPTZ
     );
     CREATE INDEX IF NOT EXISTS dm_pair_idx ON direct_messages (sender_id, receiver_id, created_at);
+    CREATE TABLE IF NOT EXISTS custom_rooms (
+      id SERIAL PRIMARY KEY,
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS custom_room_members (
+      room_id INTEGER NOT NULL REFERENCES custom_rooms(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (room_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS group_chats (
+      id SERIAL PRIMARY KEY,
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS group_chat_members (
+      group_id INTEGER NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (group_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS group_messages (
+      id SERIAL PRIMARY KEY,
+      group_id INTEGER NOT NULL REFERENCES group_chats(id) ON DELETE CASCADE,
+      sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 }
 
@@ -356,6 +385,182 @@ app.post("/api/dm/:friendId", async (req, res) => {
     res.status(500).json({ error: "Try again in a moment." });
   }
 });
+async function inGroup(groupId, userId) {
+  const r = await pool.query("SELECT 1 FROM group_chat_members WHERE group_id = $1 AND user_id = $2", [groupId, userId]);
+  return r.rowCount > 0;
+}
+
+app.get("/api/groups", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const r = await pool.query(
+      "SELECT g.id, g.name, g.owner_id FROM group_chats g JOIN group_chat_members m ON m.group_id = g.id WHERE m.user_id = $1 ORDER BY g.created_at DESC",
+      [me.id]
+    );
+    res.json({ groups: r.rows.map((g) => ({ id: g.id, name: g.name, mine: g.owner_id === me.id })) });
+  } catch (e) {
+    console.log("groups list error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.post("/api/groups", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const name = String((req.body && req.body.name) || "").trim().slice(0, 30);
+    if (!name) return res.status(400).json({ error: "Give your group a name." });
+    const count = await pool.query("SELECT COUNT(*) FROM group_chats WHERE owner_id = $1", [me.id]);
+    if (Number(count.rows[0].count) >= 10) return res.status(400).json({ error: "You can own up to 10 groups." });
+    const g = await pool.query("INSERT INTO group_chats (owner_id, name) VALUES ($1, $2) RETURNING id, name", [me.id, name]);
+    await pool.query("INSERT INTO group_chat_members (group_id, user_id) VALUES ($1, $2)", [g.rows[0].id, me.id]);
+    res.json({ ok: true, group: { id: g.rows[0].id, name: g.rows[0].name, mine: true } });
+  } catch (e) {
+    console.log("group create error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.post("/api/groups/:id/add", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const groupId = Number(req.params.id);
+    const friendId = Number(req.body && req.body.friendId);
+    if (!Number.isInteger(groupId) || !Number.isInteger(friendId)) return res.status(400).json({ error: "Bad request." });
+    const own = await pool.query("SELECT 1 FROM group_chats WHERE id = $1 AND owner_id = $2", [groupId, me.id]);
+    if (!own.rowCount) return res.status(403).json({ error: "Only the group owner can add people." });
+    if (!(await areFriends(me.id, friendId))) return res.status(403).json({ error: "You can only add friends." });
+    await pool.query("INSERT INTO group_chat_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [groupId, friendId]);
+    wss.clients.forEach((c) => {
+      if (c.user && c.user.id === friendId && c.readyState === 1) c.send(JSON.stringify({ type: "groupadded", fromName: me.username, groupId }));
+    });
+    res.json({ ok: true });
+  } catch (e) {
+    console.log("group add error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.get("/api/groups/:id/messages", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const groupId = Number(req.params.id);
+    if (!Number.isInteger(groupId) || !(await inGroup(groupId, me.id))) return res.status(403).json({ error: "You are not in that group." });
+    const r = await pool.query(
+      "SELECT gm.id, gm.sender_id, gm.body, gm.created_at, u.username FROM group_messages gm JOIN users u ON u.id = gm.sender_id WHERE gm.group_id = $1 ORDER BY gm.created_at DESC LIMIT 100",
+      [groupId]
+    );
+    res.json({ messages: r.rows.reverse().map((m) => ({ id: m.id, mine: m.sender_id === me.id, name: m.username, body: m.body, at: m.created_at })) });
+  } catch (e) {
+    console.log("group read error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.post("/api/groups/:id/messages", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const groupId = Number(req.params.id);
+    const body = String((req.body && req.body.body) || "").trim().slice(0, 1000);
+    if (!body) return res.status(400).json({ error: "Type a message first." });
+    if (!Number.isInteger(groupId) || !(await inGroup(groupId, me.id))) return res.status(403).json({ error: "You are not in that group." });
+    const r = await pool.query("INSERT INTO group_messages (group_id, sender_id, body) VALUES ($1, $2, $3) RETURNING id, created_at", [groupId, me.id, body]);
+    const members = await pool.query("SELECT user_id FROM group_chat_members WHERE group_id = $1", [groupId]);
+    const ids = new Set(members.rows.map((x) => x.user_id));
+    wss.clients.forEach((c) => {
+      if (c.user && c.user.id !== me.id && ids.has(c.user.id) && c.readyState === 1) c.send(JSON.stringify({ type: "groupmsg", groupId, fromName: me.username, body, id: r.rows[0].id }));
+    });
+    res.json({ ok: true, id: r.rows[0].id });
+  } catch (e) {
+    console.log("group send error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.post("/api/groups/:id/leave", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const groupId = Number(req.params.id);
+    if (!Number.isInteger(groupId)) return res.status(400).json({ error: "Bad request." });
+    await pool.query("DELETE FROM group_chat_members WHERE group_id = $1 AND user_id = $2", [groupId, me.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.log("group leave error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.get("/api/rooms", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const r = await pool.query(
+      "SELECT cr.id, cr.name, cr.owner_id FROM custom_rooms cr JOIN custom_room_members m ON m.room_id = cr.id WHERE m.user_id = $1 ORDER BY cr.created_at DESC",
+      [me.id]
+    );
+    res.json({ rooms: r.rows.map((x) => ({ id: x.id, key: "c" + x.id, name: x.name, mine: x.owner_id === me.id })) });
+  } catch (e) {
+    console.log("rooms list error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.post("/api/rooms", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const name = String((req.body && req.body.name) || "").trim().slice(0, 30);
+    if (!name) return res.status(400).json({ error: "Give your room a name." });
+    const count = await pool.query("SELECT COUNT(*) FROM custom_rooms WHERE owner_id = $1", [me.id]);
+    if (Number(count.rows[0].count) >= 10) return res.status(400).json({ error: "You can have up to 10 rooms." });
+    const r = await pool.query("INSERT INTO custom_rooms (owner_id, name) VALUES ($1, $2) RETURNING id, name", [me.id, name]);
+    await pool.query("INSERT INTO custom_room_members (room_id, user_id) VALUES ($1, $2)", [r.rows[0].id, me.id]);
+    res.json({ ok: true, room: { id: r.rows[0].id, key: "c" + r.rows[0].id, name: r.rows[0].name, mine: true } });
+  } catch (e) {
+    console.log("room create error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.post("/api/rooms/:id/invite", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const roomId = Number(req.params.id);
+    const friendId = Number(req.body && req.body.friendId);
+    if (!Number.isInteger(roomId) || !Number.isInteger(friendId)) return res.status(400).json({ error: "Bad request." });
+    const own = await pool.query("SELECT 1 FROM custom_rooms WHERE id = $1 AND owner_id = $2", [roomId, me.id]);
+    if (!own.rowCount) return res.status(403).json({ error: "Only the room owner can invite." });
+    if (!(await areFriends(me.id, friendId))) return res.status(403).json({ error: "You can only invite friends." });
+    await pool.query("INSERT INTO custom_room_members (room_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [roomId, friendId]);
+    wss.clients.forEach((c) => {
+      if (c.user && c.user.id === friendId && c.readyState === 1) c.send(JSON.stringify({ type: "roominvite", fromName: me.username, roomId }));
+    });
+    res.json({ ok: true });
+  } catch (e) {
+    console.log("room invite error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
+
+app.delete("/api/rooms/:id", async (req, res) => {
+  const me = await needUser(req, res);
+  if (!me) return;
+  try {
+    const roomId = Number(req.params.id);
+    if (!Number.isInteger(roomId)) return res.status(400).json({ error: "Bad request." });
+    await pool.query("DELETE FROM custom_rooms WHERE id = $1 AND owner_id = $2", [roomId, me.id]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.log("room delete error", e.message);
+    res.status(500).json({ error: "Try again in a moment." });
+  }
+});
 const VALID_ROOMS = ["room1", "room2", "room3"];
 const ALLOWED_EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
 const MAX_HISTORY = 40;
@@ -383,6 +588,15 @@ const polls = { room1: null, room2: null, room3: null };
 const watchers = new Set();
 let nextId = 1;
 let nextMsgId = 1;
+
+// custom rooms get their own space the first time someone joins
+function ensureRoomState(key) {
+  if (!history[key]) history[key] = [];
+  if (!typers[key]) typers[key] = new Map();
+  if (!roomLocks[key]) roomLocks[key] = newLocks();
+  if (!(key in roomStart)) roomStart[key] = null;
+  if (!(key in polls)) polls[key] = null;
+}
 
 function send(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
@@ -483,7 +697,15 @@ wss.on("connection", (ws, req) => {
         send(ws, { type: "error", message: "Please log in first." });
         return;
       }
-      if (!VALID_ROOMS.includes(msg.room)) return;
+      let roomOk = VALID_ROOMS.includes(msg.room);
+      if (!roomOk && /^c\d+$/.test(String(msg.room))) {
+        const memberCheck = await pool.query("SELECT 1 FROM custom_room_members WHERE room_id = $1 AND user_id = $2", [Number(String(msg.room).slice(1)), ws.user.id]);
+        if (memberCheck.rowCount) { roomOk = true; ensureRoomState(msg.room); }
+      }
+      if (!roomOk) {
+        send(ws, { type: "error", message: "You are not invited to that room." });
+        return;
+      }
       const deviceId = String(msg.deviceId || "").slice(0, 80);
       if (deviceId && saved.banned.some((b) => b.deviceId === deviceId)) {
         send(ws, { type: "error", message: "You have been banned from Ping Pal." });
@@ -553,7 +775,7 @@ wss.on("connection", (ws, req) => {
       const room = rooms[ws.room];
       if (!roomStart[ws.room]) roomStart[ws.room] = Date.now();
 
-      const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, camOff: p.camOff, micOff: p.micOff, color: p.color }));
+      const others = ws.chatOnly ? [] : [...room.values()].filter((p) => !p.chatOnly).map((p) => ({ id: p.id, name: p.name, userId: p.user ? p.user.id : null, camOff: p.camOff, micOff: p.micOff, color: p.color }));
       send(ws, { type: "joined", id: ws.id, peers: others, history: history[ws.room], host: ws.isHost, fullHost: ws.isFullHost, locks: roomLocks[ws.room], startedAt: roomStart[ws.room], poll: pollFor(ws.room, ws) });
       room.set(ws.id, ws);
       if (newToken) send(ws, { type: "hunterToken", token: newToken });
@@ -562,7 +784,7 @@ wss.on("connection", (ws, req) => {
 
       if (!ws.chatOnly) {
         for (const p of room.values()) {
-          if (p.id !== ws.id) send(p, { type: "peerjoined", id: ws.id, name: ws.name });
+          if (p.id !== ws.id) send(p, { type: "peerjoined", id: ws.id, name: ws.name, userId: ws.user ? ws.user.id : null });
         }
       }
       broadcastRooms();
@@ -641,7 +863,6 @@ wss.on("connection", (ws, req) => {
       p.votes.set(ws.id, opt);
       broadcastPoll(ws.room);
     }
-
     // ---- host powers: Hunter (full host) and mods ----
     if (msg.type === "hostkick" && ws.room && ws.isHost) {
       const target = rooms[ws.room] && rooms[ws.room].get(String(msg.target));
@@ -780,55 +1001,53 @@ const PAGE = String.raw`<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ping-Pal</title>
+  <​title>Ping-Pal<​/title>
   <style>
-    :root { --bg: #14161f; --text: #fff; --panel: #1c1f2e; --panel2: #2a2e44; --border: #2a2e44; --input-bg: #fff; --input-text: #111; --accent: #5b6cff; }
-    body.light { --bg: #eef1f8; --text: #14161f; --panel: #ffffff; --panel2: #e1e6f2; --border: #cfd6e8; --input-bg: #fff; --input-text: #111; }
+    :root { --bg: #120f2b; --text: #fff; --panel: #1b1740; --panel2: #2d2766; --border: #3a3380; --input-bg: #fff; --input-text: #111; --accent: #7a5cff; --accent2: #4a90ff; }
+    body.light { --bg: #eeeaff; --text: #1a1440; --panel: #ffffff; --panel2: #e3dcff; --border: #cdc4f5; --input-bg: #fff; --input-text: #111; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; }
 
-    /* ---- logo: shown whole, no box, no crop ---- */
     .logoImg { display: block; width: auto; height: auto; max-width: 220px; max-height: 120px; object-fit: contain; border-radius: 0; box-shadow: none; background: none; }
 
-    /* ---- welcome, sign up, log in ---- */
-    #welcome, #authBox { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 16px; padding: 20px; background: radial-gradient(circle at 30% 20%, #23284a 0%, #14161f 60%); color: #fff; overflow-y: auto; }
+    #welcome, #authBox { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 16px; padding: 20px; background: radial-gradient(circle at 30% 20%, #4a2fb8 0%, #1b1a5c 45%, #0d0b24 100%); color: #fff; overflow-y: auto; }
     #welcome h1 { margin: 0; font-size: 34px; }
     #welcome p { margin: 0; opacity: .8; max-width: 340px; text-align: center; line-height: 1.5; }
-    .bigBtn { width: 270px; padding: 14px 18px; border: none; border-radius: 30px; font-size: 17px; font-weight: bold; cursor: pointer; color: #fff; background: var(--accent); transition: transform .15s, filter .15s; }
+    .bigBtn { width: 270px; padding: 14px 18px; border: none; border-radius: 30px; font-size: 17px; font-weight: bold; cursor: pointer; color: #fff; background: linear-gradient(135deg, #4a90ff, #7a5cff); transition: transform .15s, filter .15s; }
     .bigBtn:hover { transform: translateY(-2px); filter: brightness(1.1); }
-    .bigBtn.alt { background: #2a2e44; }
-    .authCard { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; background: #1c1f2e; padding: 24px; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+    .bigBtn.alt { background: #2d2766; }
+    .authCard { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; background: #1b1740; padding: 24px; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
     .authCard h2 { margin: 0 0 4px; text-align: center; }
     .authCard label { font-size: 13px; opacity: .8; }
     .authCard input { width: 100%; padding: 12px; border-radius: 10px; border: none; font-size: 16px; background: #fff; color: #111; }
     .pwRow { position: relative; }
-    .pwRow button { position: absolute; right: 6px; top: 6px; border: none; border-radius: 8px; padding: 6px 10px; background: #2a2e44; color: #fff; cursor: pointer; font-size: 13px; }
+    .pwRow button { position: absolute; right: 6px; top: 6px; border: none; border-radius: 8px; padding: 6px 10px; background: #2d2766; color: #fff; cursor: pointer; font-size: 13px; }
     .hint { font-size: 13px; min-height: 18px; }
     .hint.good { color: #3bff6a; }
     .hint.bad { color: #ff9b9b; }
-    .linkBtn { background: none; border: none; color: #8fa0ff; cursor: pointer; font-size: 14px; text-decoration: underline; }
+    .linkBtn { background: none; border: none; color: #9db4ff; cursor: pointer; font-size: 14px; text-decoration: underline; }
     #authError { color: #ff9b9b; min-height: 20px; text-align: center; font-size: 14px; }
 
-    /* ---- top bar on the join screen ---- */
     #accountBar { position: fixed; top: 12px; right: 12px; z-index: 25; display: none; align-items: center; gap: 8px; background: var(--panel2); padding: 6px 8px 6px 14px; border-radius: 24px; font-size: 14px; }
     #accountBar button { border: none; border-radius: 16px; padding: 6px 12px; background: #d9435a; color: #fff; cursor: pointer; font-size: 13px; }
-    #accountBar button.friendsOpen { background: #5b6cff; position: relative; }
-    #accountBar .dot { display: none; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #3bff6a; }
 
-    /* ---- friends and messages panel ---- */
-    #friendsPanel { display: none; position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100%; z-index: 60; background: var(--panel); color: var(--text); border-left: 1px solid var(--border); flex-direction: column; box-shadow: -8px 0 30px rgba(0,0,0,.4); }
+    #friendsPanel { display: none; position: fixed; top: 0; left: 0; bottom: 0; width: 280px; z-index: 60; background: var(--panel); color: var(--text); border-right: 1px solid var(--border); flex-direction: column; }
+    body.inApp #join, body.inApp #accountBar { margin-left: 280px; }
+    body.inApp #join { width: calc(100% - 280px); }
+    body.inApp #themeBtn, body.inApp #timer { left: 292px; }
+    #sidebarToggle { display: none; position: fixed; bottom: 14px; left: 14px; z-index: 90; border: none; border-radius: 24px; padding: 10px 16px; background: var(--accent); color: #fff; cursor: pointer; font-size: 14px; }
+    @media (max-width: 700px) { #friendsPanel { width: 100%; z-index: 80; } body.inApp.sidebarClosed #friendsPanel { display: none; } body.inApp #join, body.inApp #accountBar { margin-left: 0; width: 100%; } #sidebarToggle { display: block !important; } }
     #friendsPanel .fpHead { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: bold; }
-    #friendsPanel .fpHead button { border: none; border-radius: 50%; width: 28px; height: 28px; background: #d9435a; color: #fff; cursor: pointer; }
     #friendsPanel .fpBody { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
     #friendsPanel h4 { margin: 8px 0 2px; font-size: 13px; opacity: .8; }
-    #friendsPanel .addRow { display: flex; gap: 6px; }
-    #friendsPanel .addRow input { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
+    #friendsPanel .addRow, #friendsPanel .newRoomRow { display: flex; gap: 6px; }
+    #friendsPanel .addRow input, #friendsPanel .newRoomRow input { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
     #friendsPanel button.small { border: none; border-radius: 8px; padding: 8px 12px; background: var(--accent); color: #fff; cursor: pointer; font-size: 13px; }
     #friendsPanel button.small.red { background: #d9435a; }
     #friendsPanel button.small.grey { background: var(--panel2); color: var(--text); }
-    #friendsPanel .frow { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--panel2); padding: 8px 10px; border-radius: 10px; }
+    #friendsPanel .frow, #friendsPanel .roomRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--panel2); padding: 8px 10px; border-radius: 10px; }
     #friendsPanel .frow .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    #friendsPanel .frow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #friendsPanel .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #friendsPanel .status { width: 10px; height: 10px; border-radius: 50%; background: #777; flex-shrink: 0; }
     #friendsPanel .status.on { background: #3bff6a; box-shadow: 0 0 6px #3bff6a; }
     #friendsPanel .btns { display: flex; gap: 4px; flex-shrink: 0; }
@@ -842,19 +1061,18 @@ const PAGE = String.raw`<!DOCTYPE html>
     #dmInput { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
     #dmForm button { border: none; border-radius: 8px; padding: 10px 14px; background: var(--accent); color: #fff; cursor: pointer; }
 
-    /* ---- your existing call styles ---- */
     #themeBtn { position: fixed; top: 52px; left: 12px; z-index: 20; padding: 8px 14px; border: none; border-radius: 20px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
     #timer { position: fixed; top: 14px; left: 12px; z-index: 20; padding: 6px 14px; border-radius: 20px; background: var(--panel2); color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; display: none; }
-    #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #060b24 0%, #14224f 55%, #2c3e73 100%); color: #fff; }
+    #join { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow: hidden; background: linear-gradient(to bottom, #0b0626 0%, #1f1659 55%, #3b3a8f 100%); color: #fff; }
     body.light #join { background: linear-gradient(to bottom, #8fb4e8 0%, #c5daf5 55%, #e8f0fb 100%); color: #14161f; }
     #join > .box { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 34px; background: rgba(10, 16, 40, 0.72); border-radius: 18px; border: 3px solid transparent; animation: boxGlow 4s linear infinite; backdrop-filter: blur(4px); color: #fff; }
     body.light #join > .box { background: rgba(255, 255, 255, 0.78); color: #14161f; }
     #join h1 { margin: 0; text-shadow: 0 0 14px rgba(255,255,255,.5); }
     body.light #join h1 { text-shadow: none; }
     #join input[type=text], #join input:not([type]), #join select, #join .btn { font-size: 18px; padding: 12px 18px; border-radius: 10px; border: none; width: 270px; }
-    #join .btn { background: #c8283c; color: #fff; cursor: pointer; }
-    #join .btn:hover { background: #e03348; }
-    #join .btn.alt { background: #3b5bdb; }
+    #join .btn { background: #7a5cff; color: #fff; cursor: pointer; }
+    #join .btn:hover { background: #9378ff; }
+    #join .btn.alt { background: #4a6bff; }
     #join label.remember { font-size: 15px; display: flex; gap: 8px; align-items: center; }
     #error { color: #ff9b9b; min-height: 20px; }
     body.light #error { color: #c0222f; }
@@ -890,7 +1108,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; padding: 8px; overflow: auto; }
     .tile { position: relative; background: #000; border-radius: 10px; overflow: hidden; min-height: 200px; }
     .tile video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-    .tile .avatar { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #1c1f2e; }
+    .tile .avatar { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; background: #1b1740; }
     .tile.camoff .avatar { display: flex; }
     .avatar div { width: 96px; height: 96px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: bold; color: #fff; }
     .tile span.label { position: absolute; left: 8px; bottom: 8px; background: rgba(0,0,0,.6); color: #fff; padding: 2px 8px; border-radius: 6px; font-size: 14px; z-index: 2; }
@@ -930,14 +1148,15 @@ const PAGE = String.raw`<!DOCTYPE html>
     #chatInput { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: none; font-size: 15px; background: var(--input-bg); color: var(--input-text); }
     #picBtn { display: flex; align-items: center; padding: 0 10px; border-radius: 8px; background: var(--panel2); cursor: pointer; font-size: 18px; }
     .msg img { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border-radius: 8px; }
-    #chatForm button { flex-shrink: 0; padding: 10px 14px; border: none; border-radius: 8px; background: #5b6cff; color: #fff; cursor: pointer; }
+    #chatForm button { flex-shrink: 0; padding: 10px 14px; border: none; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
     #toasts { position: fixed; top: 14px; right: 14px; z-index: 70; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-    .toast { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 5px solid #5b6cff; padding: 10px 14px; border-radius: 10px; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: toastIn .25s ease-out, toastOut .4s ease-in 3.6s forwards; }
+    .toast { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-left: 5px solid #7a5cff; padding: 10px 14px; border-radius: 10px; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: toastIn .25s ease-out, toastOut .4s ease-in 3.6s forwards; }
     .toast b { display: block; font-size: 13px; margin-bottom: 2px; }
     @keyframes toastIn { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
     @keyframes toastOut { to { opacity: 0; transform: translateY(-10px); } }
     #bgPanel { display: none; position: absolute; bottom: 62px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; gap: 8px; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,.35); z-index: 15; min-width: 220px; max-width: 300px; }
     #bgPanel button, #bgPanel label { font-size: 14px; padding: 8px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; text-align: center; }
+    .addFriendTileBtn { position: absolute; top: 8px; left: 8px; z-index: 6; font-size: 12px; padding: 4px 9px; border: none; border-radius: 6px; background: rgba(91,108,255,.9); color: #fff; cursor: pointer; }
     .hostBar { position: absolute; top: 8px; right: 8px; display: none; gap: 4px; z-index: 6; }
     .hostBar button { font-size: 12px; padding: 4px 7px; border: none; border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; }
     .hostBar button.on { background: #d9435a; }
@@ -983,11 +1202,11 @@ const PAGE = String.raw`<!DOCTYPE html>
     #colorPanel button.reset { font-size: 14px; padding: 6px 12px; border: none; border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
     #controls button.accented { background: var(--accent); color: #fff; }
     @media (max-width: 700px) { #chat { position: fixed; right: 0; top: 0; bottom: 0; width: 85%; z-index: 5; } .village { height: 150px; } }
-  </style>
-</head>
+  <​/style>
+<​/head>
 <body>
   <div id="welcome">
-  <img class="logoImg" src="/logo.png" alt="Ping Pal" style="max-height:110px">
+    <img class="logoImg" src="/logo.png" alt="Ping Pal" style="max-height:110px">
     <h1>Ping-Pal</h1>
     <p>Welcome! Hang out with your friends in video calls and chat rooms.</p>
     <button class="bigBtn" id="showSignup">Sign Up</button>
@@ -1025,13 +1244,19 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
 
-  <div id="accountBar"><span id="accountName"></span><button class="friendsOpen" id="friendsBtn">Friends<span class="dot" id="friendsDot"></span></button><button id="logoutBtn">Log out</button></div>
+  <div id="accountBar"><​span id="accountName"><​/span><button id="logoutBtn">Log out</button></div>
 
   <div id="friendsPanel">
-    <div class="fpHead"><span id="fpTitle">Friends</span><button id="fpClose">X</button></div>
+    <div class="fpHead"><​span id="fpTitle">Friends<​/span></div>
     <div class="fpBody" id="fpBody">
       <div class="addRow"><input id="addFriendInput" placeholder="Add a friend by username" maxlength="20"><button class="small" id="addFriendBtn">Add</button></div>
       <div id="friendsMsg"></div>
+      <h4>Your rooms</h4>
+      <div class="newRoomRow"><input id="newRoomInput" placeholder="Name a new room" maxlength="30"><button class="small" id="newRoomBtn">Create</button></div>
+      <div id="myRoomsList"></div>
+      <h4>Group chats</h4>
+      <div class="newRoomRow"><input id="newGroupInput" placeholder="Name a new group" maxlength="30"><button class="small" id="newGroupBtn">Create</button></div>
+      <div id="myGroupsList"></div>
       <h4>Requests for you</h4>
       <div id="incomingList"></div>
       <h4>Your friends</h4>
@@ -1046,10 +1271,11 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
 
+  <button id="sidebarToggle">Friends</button>
   <div id="timer">Meeting time: 0:00</div>
   <button id="themeBtn">Light mode</button>
   <div id="toasts"></div>
-  <div id="join" style="display:none">
+    <div id="join" style="display:none">
     <div class="lights" id="lights"></div>
     <div class="snow" id="snow"></div>
     <div class="village">
@@ -1137,7 +1363,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><​span class="titleText" id="chatTitleText">Chat<​/span></div>
       <div id="messages"></div>
       <div id="typing"></div>
       <form id="chatForm">
@@ -1147,8 +1373,8 @@ const PAGE = String.raw`<!DOCTYPE html>
       </form>
     </div>
   </div>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"></script>
-      <script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js" crossorigin="anonymous"><​/script>
+  <script>
     /* ---- error catcher: shows any problem as red text on the screen ---- */
     window.addEventListener("error", function (e) {
       var d = document.createElement("div");
@@ -1167,6 +1393,8 @@ const PAGE = String.raw`<!DOCTYPE html>
     let currentUser = null;
     const nameColors = {};
     const $ = (id) => document.getElementById(id);
+    let openFriend = null;
+    let openGroup = null;
     function showOnly(which) {
       $("welcome").style.display = which === "welcome" ? "flex" : "none";
       $("authBox").style.display = (which === "signup" || which === "login") ? "flex" : "none";
@@ -1175,7 +1403,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       $("join").style.display = which === "join" ? "flex" : "none";
       $("accountBar").style.display = which === "join" ? "flex" : "none";
       $("themeBtn").style.display = which === "join" ? "block" : "none";
-      if (which !== "join") $("friendsPanel").style.display = "none";
+      $("friendsPanel").style.display = which === "join" ? "flex" : "none";
+      document.body.classList.toggle("inApp", which === "join");
+      if (which === "join") { openFriend = null; openGroup = null; $("dmView").style.display = "none"; $("fpBody").style.display = "flex"; loadFriends(); loadMyRooms(); loadMyGroups(); }
     }
     function enterApp(user) {
       currentUser = user;
@@ -1264,8 +1494,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       location.reload();
     };
 
-    /* ---- friends and saved messages ---- */
-    let openFriend = null;
+    /* ---- friends, rooms, groups, and saved messages ---- */
     let liveSocket = null;
     function connectLive() {
       if (liveSocket) return;
@@ -1274,6 +1503,12 @@ const PAGE = String.raw`<!DOCTYPE html>
       liveSocket.onmessage = (e) => {
         let m; try { m = JSON.parse(e.data); } catch (x) { return; }
         if (m.type === "dm") onIncomingDm(m);
+        if (m.type === "roominvite") { showToast(m.fromName, "invited you to a room"); loadMyRooms(); }
+        if (m.type === "groupadded") { showToast(m.fromName, "added you to a group chat"); loadMyGroups(); }
+        if (m.type === "groupmsg") {
+          if (openGroup && openGroup.id === m.groupId && $("dmView").style.display === "flex") addBubble(m.fromName + ": " + m.body, false);
+          else showToast(m.fromName, m.body);
+        }
       };
       liveSocket.onclose = () => { liveSocket = null; setTimeout(() => { if (currentUser) connectLive(); }, 3000); };
     }
@@ -1285,11 +1520,10 @@ const PAGE = String.raw`<!DOCTYPE html>
       $("dmMessages").scrollTop = $("dmMessages").scrollHeight;
     }
     function onIncomingDm(m) {
-      if (openFriend && openFriend.userId === m.fromId && $("friendsPanel").style.display === "flex") {
+      if (openFriend && openFriend.userId === m.fromId && $("friendsPanel").style.display === "flex" && $("dmView").style.display === "flex") {
         addBubble(m.body, false);
         fetch("/api/dm/" + m.fromId);
       } else {
-        $("friendsDot").style.display = "block";
         showToast(m.fromName, m.body);
       }
     }
@@ -1331,10 +1565,10 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (!res.data.incoming.length) inc.textContent = "None right now.";
       if (!res.data.friends.length) fr.textContent = "No friends yet. Add one above.";
       if (!res.data.outgoing.length) out.textContent = "None.";
-      $("friendsDot").style.display = res.data.incoming.length ? "block" : "none";
     }
     async function openDm(friend) {
       openFriend = friend;
+      openGroup = null;
       $("fpBody").style.display = "none";
       $("dmView").style.display = "flex";
       $("dmWith").textContent = friend.username;
@@ -1343,24 +1577,19 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (!res.ok) { addBubble(res.data.error || "Could not load messages.", false); return; }
       res.data.messages.forEach((m) => addBubble(m.body, m.mine));
     }
-    $("dmBack").onclick = () => { openFriend = null; $("dmView").style.display = "none"; $("fpBody").style.display = "flex"; loadFriends(); };
+    $("dmBack").onclick = () => { openFriend = null; openGroup = null; $("dmView").style.display = "none"; $("fpBody").style.display = "flex"; loadFriends(); loadMyGroups(); };
     $("dmForm").onsubmit = async (e) => {
       e.preventDefault();
       const text = $("dmInput").value.trim();
-      if (!text || !openFriend) return;
+      if (!text || (!openFriend && !openGroup)) return;
       $("dmInput").value = "";
-      const res = await api("/api/dm/" + openFriend.userId, { body: text });
+      const res = openGroup ? await api("/api/groups/" + openGroup.id + "/messages", { body: text }) : await api("/api/dm/" + openFriend.userId, { body: text });
       if (res.ok) addBubble(text, true); else showToast("Message", res.data.error || "Could not send.");
     };
-    $("friendsBtn").onclick = () => {
-      $("friendsPanel").style.display = "flex";
-      $("friendsDot").style.display = "none";
-      openFriend = null;
-      $("dmView").style.display = "none";
-      $("fpBody").style.display = "flex";
-      loadFriends();
+    $("sidebarToggle").onclick = () => {
+      document.body.classList.toggle("sidebarClosed");
+      $("friendsPanel").style.display = document.body.classList.contains("sidebarClosed") ? "none" : "flex";
     };
-    $("fpClose").onclick = () => { $("friendsPanel").style.display = "none"; openFriend = null; };
     $("addFriendBtn").onclick = async () => {
       const name = $("addFriendInput").value.trim();
       if (!name) return;
@@ -1370,6 +1599,144 @@ const PAGE = String.raw`<!DOCTYPE html>
     };
     $("addFriendInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addFriendBtn").click(); });
 
+    async function loadMyRooms() {
+      const box = $("myRoomsList");
+      if (!box) return;
+      const res = await getJson("/api/rooms");
+      box.innerHTML = "";
+      if (!res.ok) { box.textContent = res.data.error || "Could not load rooms."; return; }
+      const sel = $("room");
+      [...sel.querySelectorAll("option[data-custom]")].forEach((o) => o.remove());
+      if (!res.data.rooms.length) { box.textContent = "No rooms yet. Make one above."; return; }
+      res.data.rooms.forEach((r) => {
+        const opt = document.createElement("option");
+        opt.value = r.key; opt.textContent = r.name; opt.dataset.custom = "1";
+        sel.appendChild(opt);
+        const row = document.createElement("div");
+        row.className = "roomRow";
+        const nm = document.createElement("span");
+        nm.className = "name";
+        nm.textContent = r.name;
+        const btns = document.createElement("div");
+        btns.className = "btns";
+        const joinB = document.createElement("button");
+        joinB.className = "small";
+        joinB.textContent = "Join";
+        joinB.onclick = () => { sel.value = r.key; codeInput.style.display = "none"; joinCall(); };
+        btns.appendChild(joinB);
+        if (r.mine) {
+          const invB = document.createElement("button");
+          invB.className = "small grey";
+          invB.textContent = "Invite";
+          invB.onclick = () => inviteToRoom(r);
+          const delB = document.createElement("button");
+          delB.className = "small red";
+          delB.textContent = "X";
+          delB.onclick = async () => {
+            if (!confirm("Delete the room " + r.name + "?")) return;
+            await fetch("/api/rooms/" + r.id, { method: "DELETE" });
+            loadMyRooms();
+          };
+          btns.appendChild(invB); btns.appendChild(delB);
+        }
+        row.appendChild(nm); row.appendChild(btns);
+        box.appendChild(row);
+      });
+    }
+    async function inviteToRoom(room) {
+      const res = await getJson("/api/friends");
+      if (!res.ok || !res.data.friends.length) { showToast("Rooms", "Add a friend first, then you can invite them."); return; }
+      const names = res.data.friends.map((f) => f.username);
+      const pick = prompt("Who do you want to invite to " + room.name + "?\n" + names.join(", "));
+      if (!pick) return;
+      const friend = res.data.friends.find((f) => f.username.toLowerCase() === pick.trim().toLowerCase());
+      if (!friend) { showToast("Rooms", "That is not one of your friends."); return; }
+      const r2 = await api("/api/rooms/" + room.id + "/invite", { friendId: friend.userId });
+      showToast("Rooms", r2.ok ? friend.username + " was invited." : (r2.data.error || "Could not invite."));
+    }
+    $("newRoomBtn").onclick = async () => {
+      const name = $("newRoomInput").value.trim();
+      if (!name) return;
+      const res = await api("/api/rooms", { name });
+      if (!res.ok) { showToast("Rooms", res.data.error || "Could not make the room."); return; }
+      $("newRoomInput").value = "";
+      loadMyRooms();
+    };
+    $("newRoomInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("newRoomBtn").click(); });
+
+    async function loadMyGroups() {
+      const box = $("myGroupsList");
+      if (!box) return;
+      const res = await getJson("/api/groups");
+      box.innerHTML = "";
+      if (!res.ok) { box.textContent = res.data.error || "Could not load groups."; return; }
+      if (!res.data.groups.length) { box.textContent = "No groups yet. Make one above."; return; }
+      res.data.groups.forEach((g) => {
+        const row = document.createElement("div");
+        row.className = "roomRow";
+        const nm = document.createElement("span");
+        nm.className = "name";
+        nm.textContent = g.name;
+        const btns = document.createElement("div");
+        btns.className = "btns";
+        const openB = document.createElement("button");
+        openB.className = "small";
+        openB.textContent = "Open";
+        openB.onclick = () => openGroupChat(g);
+        btns.appendChild(openB);
+        if (g.mine) {
+          const addB = document.createElement("button");
+          addB.className = "small grey";
+          addB.textContent = "Add";
+          addB.onclick = () => addToGroup(g);
+          btns.appendChild(addB);
+        } else {
+          const leaveB = document.createElement("button");
+          leaveB.className = "small red";
+          leaveB.textContent = "Leave";
+          leaveB.onclick = async () => {
+            if (!confirm("Leave " + g.name + "?")) return;
+            await api("/api/groups/" + g.id + "/leave", {});
+            loadMyGroups();
+          };
+          btns.appendChild(leaveB);
+        }
+        row.appendChild(nm); row.appendChild(btns);
+        box.appendChild(row);
+      });
+    }
+    async function addToGroup(group) {
+      const res = await getJson("/api/friends");
+      if (!res.ok || !res.data.friends.length) { showToast("Groups", "Add a friend first, then you can add them."); return; }
+      const names = res.data.friends.map((f) => f.username);
+      const pick = prompt("Who do you want to add to " + group.name + "?\n" + names.join(", "));
+      if (!pick) return;
+      const friend = res.data.friends.find((f) => f.username.toLowerCase() === pick.trim().toLowerCase());
+      if (!friend) { showToast("Groups", "That is not one of your friends."); return; }
+      const r2 = await api("/api/groups/" + group.id + "/add", { friendId: friend.userId });
+      showToast("Groups", r2.ok ? friend.username + " was added." : (r2.data.error || "Could not add."));
+    }
+    async function openGroupChat(group) {
+      openFriend = null;
+      openGroup = group;
+      $("fpBody").style.display = "none";
+      $("dmView").style.display = "flex";
+      $("dmWith").textContent = group.name + " (group)";
+      $("dmMessages").innerHTML = "";
+      const res = await getJson("/api/groups/" + group.id + "/messages");
+      if (!res.ok) { addBubble(res.data.error || "Could not load messages.", false); return; }
+      res.data.messages.forEach((m) => addBubble(m.mine ? m.body : m.name + ": " + m.body, m.mine));
+    }
+    $("newGroupBtn").onclick = async () => {
+      const name = $("newGroupInput").value.trim();
+      if (!name) return;
+      const res = await api("/api/groups", { name });
+      if (!res.ok) { showToast("Groups", res.data.error || "Could not make the group."); return; }
+      $("newGroupInput").value = "";
+      loadMyGroups();
+    };
+    $("newGroupInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("newGroupBtn").click(); });
+
     // when someone comes back, stay logged in
     (async function startUp() {
       try {
@@ -1378,7 +1745,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         if (d.user) enterApp(d.user); else showOnly("welcome");
       } catch (e) { showOnly("welcome"); }
     })();
-        /* ---- your existing call code. Your name comes from your account ---- */
+        /* ---- call code. Your name comes from your account ---- */
     const roomSelect = document.getElementById("room");
     const codeInput = document.getElementById("code");
     const errorBox = document.getElementById("error");
@@ -1398,6 +1765,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     const timerEl = document.getElementById("timer");
     const EMOJIS = ["\u{1F44D}", "\u2764\uFE0F", "\u{1F602}", "\u{1F389}", "\u{1F62E}", "\u{1F44F}", "\u{1F525}", "\u{1F384}"];
     const nameInput = { get value() { return currentUser ? currentUser.username : ""; }, addEventListener() {} };
+    const peerUsernames = {};
 
     function getDeviceId() {
       let d = localStorage.getItem("deviceId");
@@ -1599,6 +1967,20 @@ const PAGE = String.raw`<!DOCTYPE html>
       tile.appendChild(f);
       setTimeout(() => f.remove(), 2500);
     }
+    function addFriendButton(tile, id) {
+      if (id === "me" || tile.querySelector(".addFriendTileBtn")) return;
+      const b = document.createElement("button");
+      b.className = "addFriendTileBtn";
+      b.textContent = "+ Add friend";
+      b.onclick = async () => {
+        const uname = peerUsernames[id];
+        if (!uname) return;
+        b.disabled = true;
+        const res = await api("/api/friends/request", { username: uname });
+        b.textContent = res.ok ? "Request sent" : (res.data.error || "Could not add");
+      };
+      tile.appendChild(b);
+    }
     function addHostBar(tile, id) {
       if (id === "me" || tile.querySelector(".hostBar")) return;
       const bar = document.createElement("div");
@@ -1632,10 +2014,11 @@ const PAGE = String.raw`<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
+        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><​span class='leavingBadge'>Leaving...<​/span><​span class='label'><​/span><​span class='micIcon'>\u{1F507}<​/span>";
         videos.appendChild(tile);
       }
       addHostBar(tile, id);
+      addFriendButton(tile, id);
       const v = tile.querySelector("video");
       v.srcObject = stream;
       v.muted = !!muted;
@@ -1875,9 +2258,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       const small = await shrinkImage(file);
       await galleryAdd(small);
       renderGallery();
-    };
-
-    const msgEls = {};
+    };    const msgEls = {};
     function addMessage(m) {
       const div = document.createElement("div");
       div.className = "msg";
@@ -2093,7 +2474,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         opts.appendChild(btn);
       });
     }
-        async function onServerMessage(event) {
+    async function onServerMessage(event) {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "rooms") { showRoomList(msg.rooms); return; }
@@ -2159,6 +2540,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         document.getElementById("join").style.display = "none";
         document.getElementById("accountBar").style.display = "none";
         document.getElementById("friendsPanel").style.display = "none";
+        document.body.classList.remove("inApp");
         document.getElementById("call").style.display = "flex";
         document.getElementById("chatTitleText").textContent = "Chat - " + roomSelect.options[roomSelect.selectedIndex].text;
         startTimer(msg.startedAt || Date.now());
@@ -2191,6 +2573,7 @@ const PAGE = String.raw`<!DOCTYPE html>
             if (p.camOff !== undefined) camOffState[p.id] = p.camOff;
             micMutedState[p.id] = p.micOff !== false;
             if (p.color) nameColors[p.id] = p.color;
+            peerUsernames[p.id] = p.name;
             const pc = makePeer(p.id, p.name);
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
@@ -2239,6 +2622,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       if (msg.type === "react") floatEmoji(msg.fromId === myId ? "me" : msg.fromId, msg.emoji);
 
       if (msg.type === "offer") {
+        peerUsernames[msg.from] = msg.name;
         const pc = makePeer(msg.from, msg.name);
         await pc.setRemoteDescription(msg.offer);
         const answer = await pc.createAnswer();
@@ -2496,9 +2880,9 @@ const PAGE = String.raw`<!DOCTYPE html>
       };
       window.__peek = peek;
     })();
-  </script>
-</body>
-</html>`;
+  <​/script>
+<​/body>
+<​/html>`;
 
 app.get("/", (req, res) => res.type("html").send(PAGE));
 
