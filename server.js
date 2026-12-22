@@ -1247,7 +1247,7 @@ const PAGE = String.raw`<!DOCTYPE html>
  <div id="accountBar"><span id="accountName"></span><button id="logoutBtn">Log out</button></div>
 
   <div id="friendsPanel">
-    <div class="fpHead"><​<span id="fpTitle">Friends</span>/div>
+  <div class="fpHead"><span id="fpTitle">Friends</span></div>
     <div class="fpBody" id="fpBody">
       <div class="addRow"><input id="addFriendInput" placeholder="Add a friend by username" maxlength="20"><button class="small" id="addFriendBtn">Add</button></div>
       <div id="friendsMsg"></div>
