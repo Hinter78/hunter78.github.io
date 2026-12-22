@@ -1244,10 +1244,10 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
 
-  <div id="accountBar"><​span id="accountName"><​/span><button id="logoutBtn">Log out</button></div>
+ <div id="accountBar"><span id="accountName"></span><button id="logoutBtn">Log out</button></div>
 
   <div id="friendsPanel">
-    <div class="fpHead"><​span id="fpTitle">Friends<​/span></div>
+    <div class="fpHead"><​<span id="fpTitle">Friends</span>/div>
     <div class="fpBody" id="fpBody">
       <div class="addRow"><input id="addFriendInput" placeholder="Add a friend by username" maxlength="20"><button class="small" id="addFriendBtn">Add</button></div>
       <div id="friendsMsg"></div>
@@ -1363,7 +1363,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><​span class="titleText" id="chatTitleText">Chat<​/span></div>
+      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
       <div id="messages"></div>
       <div id="typing"></div>
       <form id="chatForm">
@@ -2014,7 +2014,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-        tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><​span class='leavingBadge'>Leaving...<​/span><​span class='label'><​/span><​span class='micIcon'>\u{1F507}<​/span>";
+       tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
         videos.appendChild(tile);
       }
       addHostBar(tile, id);
