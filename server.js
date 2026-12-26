@@ -1244,7 +1244,7 @@ const PAGE = String.raw`<!DOCTYPE html>
     </div>
   </div>
 
- <div id="accountBar"><span id="accountName"></span><button id="logoutBtn">Log out</button></div>
+  <div id="accountBar"><span id="accountName"></span><button id="logoutBtn">Log out</button></div>
 
   <div id="friendsPanel">
   <div class="fpHead"><span id="fpTitle">Friends</span></div>
