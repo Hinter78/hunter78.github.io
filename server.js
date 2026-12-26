@@ -1363,8 +1363,7 @@ const PAGE = String.raw`<!DOCTYPE html>
       </div>
     </div>
     <div id="chat">
-      <div id="chatTitle"><button class="xBtn" id="chatClose" title="Close chat">X</button><span class="titleText" id="chatTitleText">Chat</span></div>
-      <div id="messages"></div>
+  <div class="fpHead"><span id="fpTitle">Friends</span></div>
       <div id="typing"></div>
       <form id="chatForm">
         <input id="chatInput" placeholder="Type a message" autocomplete="off" maxlength="500">
