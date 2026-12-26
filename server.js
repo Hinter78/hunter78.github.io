@@ -857,7 +857,7 @@ wss.on("connection", (ws, req) => {
     }
 
     if (msg.type === "pollvote" && ws.room && polls[ws.room]) {
-      const p = polls[ws.room];
+    if (!msg || typeof msg !== "object") return;
       const opt = Number(msg.option);
       if (!Number.isInteger(opt) || opt < 0 || opt >= p.options.length) return;
       p.votes.set(ws.id, opt);
