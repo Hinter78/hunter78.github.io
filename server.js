@@ -2013,8 +2013,7 @@ const PAGE = String.raw`<!DOCTYPE html>
         tile = document.createElement("div");
         tile.className = "tile";
         tile.id = "tile-" + id;
-       tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";
-        videos.appendChild(tile);
+             tile.innerHTML = "<video autoplay playsinline></video><div class='avatar'><div></div></div><span class='leavingBadge'>Leaving...</span><span class='label'></span><span class='micIcon'>\u{1F507}</span>";;
       }
       addHostBar(tile, id);
       addFriendButton(tile, id);
